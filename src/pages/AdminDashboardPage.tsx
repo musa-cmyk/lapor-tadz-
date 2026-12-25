@@ -37,9 +37,10 @@ import {
 import { PriorityIndicator, StatusIndicator } from '../components/StatusBadge';
 import {
   fetchReportAttachments,
+  laporanVersiAwal,
+  teruskanLaporan,
   updateReportFields,
 } from '../services/firestoreService';
-import { auth } from '../firebase';
 
 interface AdminDashboardPageProps {
   admin: AdminUser;
@@ -48,7 +49,6 @@ interface AdminDashboardPageProps {
   categories: CategoryItem[];
   departments: DepartmentItem[];
   onReportsUpdated: (updated: ReportRecord) => void;
-  onSyncServer: (reports: ReportRecord[]) => Promise<void>;
 }
 
 export function AdminDashboardPage({
@@ -58,7 +58,6 @@ export function AdminDashboardPage({
   categories,
   departments,
   onReportsUpdated,
-  onSyncServer,
 }: AdminDashboardPageProps) {
   const [filterUnit, setFilterUnit] = useState<string>(
     admin.peran === 'admin_unit' ? admin.unitId : 'ALL',
@@ -106,6 +105,12 @@ export function AdminDashboardPage({
   const [escalateReason, setEscalateReason] = useState('');
   const [escalating, setEscalating] = useState(false);
 
+  // Pesan hasil hanya dibersihkan saat berpindah laporan, bukan setiap kali laporan ini tersimpan.
+  useEffect(() => {
+    setDetailMsg('');
+    setForwardResult(null);
+  }, [selectedId]);
+
   useEffect(() => {
     if (!selectedReport) {
       setAttachments([]);
@@ -116,8 +121,6 @@ export function AdminDashboardPage({
     setEditCategory(selectedReport.kategori);
     setPublicReplyText('');
     setInternalNoteText('');
-    setDetailMsg('');
-    setForwardResult(null);
 
     let active = true;
     setLoadingAttachments(true);
@@ -260,9 +263,7 @@ export function AdminDashboardPage({
       };
 
       await updateReportFields(
-        selectedReport.id,
-        selectedReport.unitId,
-        selectedReport.ticketCode,
+        selectedReport,
         updates,
         admin,
         'Pembaruan Laporan',
@@ -275,10 +276,9 @@ export function AdminDashboardPage({
         updatedAtMs: nowMs,
       };
       onReportsUpdated(updated);
-      await onSyncServer([updated]);
       setPublicReplyText('');
       setInternalNoteText('');
-      setDetailMsg('Perubahan berhasil disimpan ke Firestore & dicatat di log audit.');
+      setDetailMsg('Perubahan tersimpan dan dicatat di log audit.');
     } catch (err) {
       setDetailMsg(err instanceof Error ? err.message : 'Gagal menyimpan perubahan.');
     } finally {
@@ -293,65 +293,15 @@ export function AdminDashboardPage({
 
     setForwarding(true);
     try {
-      const idToken = await auth.currentUser?.getIdToken();
-      if (!idToken) throw new Error('Sesi login kedaluwarsa.');
-
-      const res = await fetch('/api/admin/followup-token', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          ticketCode: selectedReport.ticketCode,
-          deptId: dept.id,
-          deptName: dept.nama,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Gagal membuat token tindak lanjut.');
-
-      const nowMs = Date.now();
-      const nextTimeline = [
-        ...(selectedReport.linimasa || []),
-        {
-          id: `tl_fwd_${nowMs}`,
-          waktuMs: nowMs,
-          status: 'Diteruskan',
-          judul: `Diteruskan ke ${dept.nama}`,
-          keterangan: `Tautan tindak lanjut (berlaku 7 hari) dibuat oleh ${admin.nama}.`,
-          oleh: admin.nama,
-        },
-      ];
-
-      const updates: Partial<ReportRecord> = {
-        status: 'Diteruskan',
-        forwardedDeptId: dept.id,
-        forwardedDeptName: dept.nama,
-        followupTokenHash: json.tokenHash,
-        followupExpiresAtMs: json.expiresAtMs,
-        linimasa: nextTimeline,
-      };
-
-      await updateReportFields(
-        selectedReport.id,
-        selectedReport.unitId,
-        selectedReport.ticketCode,
-        updates,
-        admin,
-        'Teruskan Laporan',
-        `Diteruskan ke bagian "${dept.nama}" dengan tautan 7 hari.`,
-      );
-
+      const { token, updates } = await teruskanLaporan(selectedReport, dept, admin);
       const updated: ReportRecord = {
         ...selectedReport,
         ...updates,
-        updatedAtMs: nowMs,
+        updatedAtMs: Date.now(),
       };
       onReportsUpdated(updated);
-      await onSyncServer([updated]);
 
-      const followupUrl = `${window.location.origin}/tindak-lanjut/${json.token}`;
+      const followupUrl = `${window.location.origin}/tindak-lanjut/${token}`;
       const cleanWa = dept.noWa.replace(/[^0-9]/g, '').replace(/^0/, '62');
       const waMessage = [
         `*Tindak Lanjut Lapor tadz! — Yayasan Al Madinah*`,
@@ -395,7 +345,8 @@ export function AdminDashboardPage({
           waktuMs: nowMs,
           status: selectedReport.status,
           judul: 'Dieskalasi ke Pengurus Yayasan',
-          keterangan: reason,
+          // Alasannya hanya dicatat di catatan internal; linimasa ini terlihat pelapor.
+          keterangan: 'Laporan ikut dipantau oleh pengurus yayasan.',
           oleh: admin.nama,
         },
       ];
@@ -417,9 +368,7 @@ export function AdminDashboardPage({
       };
 
       await updateReportFields(
-        selectedReport.id,
-        selectedReport.unitId,
-        selectedReport.ticketCode,
+        selectedReport,
         updates,
         admin,
         'Eskalasi ke Yayasan',
@@ -432,7 +381,6 @@ export function AdminDashboardPage({
         updatedAtMs: nowMs,
       };
       onReportsUpdated(updated);
-      await onSyncServer([updated]);
       setShowEscalateModal(false);
       setEscalateReason('');
       setDetailMsg('Laporan berhasil dieskalasi ke Admin Yayasan.');
@@ -760,6 +708,14 @@ export function AdminDashboardPage({
                 </div>
               )}
 
+              {laporanVersiAwal(selectedReport) && (
+                <div className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-700">
+                  <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                  Laporan ini berasal dari versi awal aplikasi, jadi hanya bisa dibaca. Admin Yayasan dapat
+                  menghapusnya di menu Pengaturan.
+                </div>
+              )}
+
               {/* Identitas & Kronologi */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="md:col-span-2 space-y-3">
@@ -843,6 +799,7 @@ export function AdminDashboardPage({
               <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-[#E2EBE6]">
                 <button
                   type="button"
+                  disabled={laporanVersiAwal(selectedReport)}
                   onClick={() => {
                     setSelectedDeptId(unitDepartments[0]?.id || '');
                     setForwardResult(null);
@@ -854,7 +811,7 @@ export function AdminDashboardPage({
                   Teruskan ke Bagian Tujuan
                 </button>
 
-                {!selectedReport.escalatedToYayasan && (
+                {!selectedReport.escalatedToYayasan && !laporanVersiAwal(selectedReport) && (
                   <button
                     type="button"
                     onClick={() => setShowEscalateModal(true)}
@@ -956,9 +913,9 @@ export function AdminDashboardPage({
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    disabled={savingDetail}
+                    disabled={savingDetail || laporanVersiAwal(selectedReport)}
                     onClick={() => void handleSaveChanges()}
-                    className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2 rounded-xl bg-[#0D5C3B] text-white text-sm font-semibold hover:bg-[#09442B] cursor-pointer"
+                    className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2 rounded-xl bg-[#0D5C3B] text-white text-sm font-semibold hover:bg-[#09442B] disabled:opacity-50 cursor-pointer"
                   >
                     {savingDetail ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                     Simpan Pembaruan

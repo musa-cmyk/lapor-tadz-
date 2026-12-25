@@ -19,6 +19,11 @@ service cloud.firestore {
     function existing() {
       return resource.data;
     }
+    // Kunci = SHA-256 dari rahasia yang hanya dipegang pelapor (kode tiket + kode rahasia)
+    // atau bagian tujuan (token tautan). Tidak bisa ditebak dan tidak pernah bisa didaftar.
+    function isKunci(k) {
+      return k is string && k.matches('^[a-f0-9]{64}$');
+    }
     function isSignedIn() {
       return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email is string;
     }
@@ -92,7 +97,7 @@ service cloud.firestore {
 
     function isValidReport(data) {
       return data.keys().hasAll([
-          'ticketCode', 'pinHash', 'pelaporNama', 'pelaporPeran', 'unitId', 'kelas',
+          'ticketCode', 'kunciStatus', 'pelaporNama', 'pelaporPeran', 'unitId', 'kelas',
           'pelaporWa', 'persetujuanPrivasi', 'kategori', 'judul', 'kronologi',
           'tanggalKejadian', 'status', 'prioritas', 'slaDeadlineMs', 'lampiranCount',
           'tanggapanPublik', 'catatanInternal', 'linimasa', 'escalatedToYayasan',
@@ -100,15 +105,15 @@ service cloud.firestore {
           'followupExpiresAtMs', 'rating', 'ratingComment', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ticketCode', 'pinHash', 'pelaporNama', 'pelaporPeran', 'unitId', 'kelas',
+          'ticketCode', 'kunciStatus', 'pelaporNama', 'pelaporPeran', 'unitId', 'kelas',
           'pelaporWa', 'persetujuanPrivasi', 'kategori', 'judul', 'kronologi',
           'tanggalKejadian', 'status', 'prioritas', 'slaDeadlineMs', 'lampiranCount',
           'tanggapanPublik', 'catatanInternal', 'linimasa', 'escalatedToYayasan',
           'escalationReason', 'forwardedDeptId', 'forwardedDeptName', 'followupTokenHash',
           'followupExpiresAtMs', 'rating', 'ratingComment', 'createdAt', 'updatedAt'
         ])
-        && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32 && data.ticketCode.matches('^LT-[A-Z0-9]+-[0-9]{4}-[0-9]{4}$')
-        && data.pinHash is string && data.pinHash.size() >= 16 && data.pinHash.size() <= 200
+        && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32 && data.ticketCode.matches('^LT-[A-Z0-9]+-[0-9]{4}-[A-Z0-9]{4,6}$')
+        && isKunci(data.kunciStatus)
         && data.pelaporNama is string && data.pelaporNama.size() >= 2 && data.pelaporNama.size() <= 120
         && data.pelaporPeran in ['Wali Murid', 'Guru']
         && data.unitId is string && data.unitId.size() >= 1 && data.unitId.size() <= 20 && data.unitId.matches('^[A-Z0-9_\\-]+$')
@@ -142,11 +147,11 @@ service cloud.firestore {
     }
 
     function isValidLampiran(data, reportId) {
-      return data.keys().hasAll(['reportId', 'unitId', 'sumber', 'namaFile', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'])
-        && data.keys().hasOnly(['reportId', 'unitId', 'sumber', 'namaFile', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'])
+      return data.keys().hasAll(['reportId', 'unitId', 'sumber', 'kunci', 'namaFile', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['reportId', 'unitId', 'sumber', 'kunci', 'namaFile', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'])
         && data.reportId == reportId
-        && data.unitId is string && data.unitId.size() >= 1 && data.unitId.size() <= 20 && data.unitId.matches('^[A-Z0-9_\\-]+$')
         && data.sumber in ['pelapor', 'tindak_lanjut']
+        && isKunci(data.kunci)
         && data.namaFile is string && data.namaFile.size() >= 1 && data.namaFile.size() <= 120
         && data.mimeType in ['image/jpeg', 'image/webp', 'image/png']
         && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 307200
@@ -156,16 +161,62 @@ service cloud.firestore {
     }
 
     function isValidSubmission(data, reportId) {
-      return data.keys().hasAll(['reportId', 'jenis', 'oleh', 'pesan', 'rating', 'lampiranCount', 'processed', 'createdAt'])
-        && data.keys().hasOnly(['reportId', 'jenis', 'oleh', 'pesan', 'rating', 'lampiranCount', 'processed', 'createdAt'])
+      return data.keys().hasAll(['reportId', 'jenis', 'kunci', 'oleh', 'pesan', 'rating', 'lampiranCount', 'processed', 'createdAt'])
+        && data.keys().hasOnly(['reportId', 'jenis', 'kunci', 'oleh', 'pesan', 'rating', 'lampiranCount', 'processed', 'createdAt'])
         && data.reportId == reportId
         && data.jenis in ['balasan_pelapor', 'penilaian_pelapor', 'tindak_lanjut_bagian']
+        && isKunci(data.kunci)
         && data.oleh is string && data.oleh.size() >= 2 && data.oleh.size() <= 100
         && data.pesan is string && data.pesan.size() <= 2000
         && data.rating is number && data.rating >= 0 && data.rating <= 5
         && data.lampiranCount is number && data.lampiranCount >= 0 && data.lampiranCount <= 3
         && data.processed is bool
         && data.createdAt == request.time;
+    }
+
+    // Salinan yang boleh dilihat pelapor. Isinya wajib sama dengan laporan induknya,
+    // jadi catatan internal, nomor WA, dan kronologi tidak mungkin ikut terbawa.
+    function isSalinanStatus(data, kunci) {
+      let r = getAfter(/databases/$(database)/documents/reports/$(data.reportId)).data;
+      return data.keys().hasOnly(['reportId', 'ticketCode', 'unitId', 'kelas', 'kategori', 'judul', 'tanggalKejadian',
+          'status', 'prioritas', 'slaDeadlineMs', 'tanggapanPublik', 'linimasa', 'rating', 'ratingComment',
+          'forwardedDeptName', 'updatedAt'])
+        && r.kunciStatus == kunci
+        && data.ticketCode == r.ticketCode && data.unitId == r.unitId && data.kelas == r.kelas
+        && data.kategori == r.kategori && data.judul == r.judul && data.tanggalKejadian == r.tanggalKejadian
+        && data.status == r.status && data.prioritas == r.prioritas && data.slaDeadlineMs == r.slaDeadlineMs
+        && data.tanggapanPublik == r.tanggapanPublik && data.linimasa == r.linimasa
+        && data.rating == r.rating && data.ratingComment == r.ratingComment
+        && data.forwardedDeptName == r.forwardedDeptName
+        && data.updatedAt == request.time;
+    }
+
+    // Salinan untuk bagian tujuan, hanya selama tautannya berlaku.
+    function isSalinanTindakLanjut(data, kunci) {
+      let r = getAfter(/databases/$(database)/documents/reports/$(data.reportId)).data;
+      return data.keys().hasOnly(['reportId', 'ticketCode', 'unitId', 'kelas', 'kategori', 'judul', 'kronologi',
+          'tanggalKejadian', 'pelaporNama', 'pelaporPeran', 'pelaporWa', 'status', 'prioritas', 'slaDeadlineMs',
+          'forwardedDeptName', 'berlakuSampai', 'updatedAt'])
+        && r.followupTokenHash == kunci
+        && data.unitId == r.unitId && data.ticketCode == r.ticketCode
+        && data.berlakuSampai is timestamp
+        && data.berlakuSampai.toMillis() == r.followupExpiresAtMs
+        && data.berlakuSampai < request.time + duration.value(8, 'd')
+        && data.updatedAt == request.time;
+    }
+
+    function tautanBerlaku(r, kunci) {
+      return r.followupTokenHash == kunci && r.followupExpiresAtMs > request.time.toMillis();
+    }
+
+    // Kiriman tanpa login hanya diterima dari pemegang kunci, dan hanya pada status yang sesuai.
+    function bolehKirim(data, submissionId, r) {
+      return (data.jenis == 'balasan_pelapor' && data.kunci == r.kunciStatus && r.status == 'Perlu info'
+            && data.pesan.size() >= 3 && data.rating == 0 && data.lampiranCount == 0)
+        || (data.jenis == 'penilaian_pelapor' && data.kunci == r.kunciStatus && r.status == 'Selesai'
+            && submissionId == 'penilaian' && data.rating >= 1 && data.lampiranCount == 0)
+        || (data.jenis == 'tindak_lanjut_bagian' && tautanBerlaku(r, data.kunci)
+            && data.pesan.size() >= 5 && data.rating == 0);
     }
 
     function isValidAuditLog(data) {
@@ -219,22 +270,25 @@ service cloud.firestore {
       allow get: if isValidId(reportId) && isActiveAdmin() && canAccessUnit(existing().unitId);
       allow list: if isActiveAdmin() && (isAdminYayasan() || resource.data.unitId == adminDoc().unitId);
 
-      // Pelapor publik membuat laporan baru dengan status awal 'Baru', atau Admin Yayasan seeding awal
+      // Laporan baru selalu berstatus 'Baru' dan dikirim bersama salinan statusnya
       allow create: if isValidId(reportId)
         && isValidReport(incoming())
         && incoming().createdAt == request.time
-        && (
-          isAdminYayasan()
-          || (
-            incoming().status == 'Baru'
-            && incoming().rating == 0
-            && incoming().escalatedToYayasan == false
-            && incoming().tanggapanPublik.size() == 0
-            && incoming().catatanInternal.size() == 0
-            && incoming().forwardedDeptId == ''
-            && incoming().followupTokenHash == ''
-          )
-        );
+        && incoming().status == 'Baru'
+        && incoming().rating == 0
+        && incoming().ratingComment == ''
+        && incoming().escalatedToYayasan == false
+        && incoming().escalationReason == ''
+        && incoming().tanggapanPublik.size() == 0
+        && incoming().catatanInternal.size() == 0
+        && incoming().linimasa.size() == 1
+        && incoming().lampiranCount <= 3
+        && incoming().forwardedDeptId == ''
+        && incoming().forwardedDeptName == ''
+        && incoming().followupTokenHash == ''
+        && incoming().followupExpiresAtMs == 0
+        && incoming().slaDeadlineMs <= request.time.toMillis() + 691200000
+        && existsAfter(/databases/$(database)/documents/statusPublik/$(incoming().kunciStatus));
 
       // Hanya admin yang berwenang atas unit laporan tersebut yang dapat mengubah laporan
       allow update: if isValidId(reportId)
@@ -242,7 +296,7 @@ service cloud.firestore {
         && isActiveAdmin()
         && canAccessUnit(existing().unitId)
         && incoming().ticketCode == existing().ticketCode
-        && incoming().pinHash == existing().pinHash
+        && incoming().kunciStatus == existing().kunciStatus
         && incoming().unitId == existing().unitId
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -266,8 +320,17 @@ service cloud.firestore {
           && canAccessUnit(get(/databases/$(database)/documents/reports/$(reportId)).data.unitId);
         allow create: if isValidId(reportId) && isValidId(lampiranId)
           && isValidLampiran(incoming(), reportId)
-          && exists(/databases/$(database)/documents/reports/$(reportId))
-          && incoming().unitId == get(/databases/$(database)/documents/reports/$(reportId)).data.unitId;
+          && incoming().unitId == getAfter(/databases/$(database)/documents/reports/$(reportId)).data.unitId
+          && (
+            // Foto pelapor hanya bisa ikut saat laporannya dibuat, paling banyak tiga
+            (incoming().sumber == 'pelapor'
+              && lampiranId in ['foto_1', 'foto_2', 'foto_3']
+              && !exists(/databases/$(database)/documents/reports/$(reportId))
+              && getAfter(/databases/$(database)/documents/reports/$(reportId)).data.kunciStatus == incoming().kunci)
+            || (incoming().sumber == 'tindak_lanjut'
+              && exists(/databases/$(database)/documents/reports/$(reportId))
+              && tautanBerlaku(get(/databases/$(database)/documents/reports/$(reportId)).data, incoming().kunci))
+          );
         allow delete: if isValidId(reportId) && isValidId(lampiranId) && isAdminYayasan();
       }
 
@@ -282,7 +345,8 @@ service cloud.firestore {
         allow create: if isValidId(reportId) && isValidId(submissionId)
           && isValidSubmission(incoming(), reportId)
           && incoming().processed == false
-          && exists(/databases/$(database)/documents/reports/$(reportId));
+          && exists(/databases/$(database)/documents/reports/$(reportId))
+          && bolehKirim(incoming(), submissionId, get(/databases/$(database)/documents/reports/$(reportId)).data);
         allow update: if isValidId(reportId) && isValidId(submissionId)
           && isValidSubmission(incoming(), reportId)
           && isActiveAdmin()
@@ -293,6 +357,23 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['processed']);
         allow delete: if isValidId(reportId) && isValidId(submissionId) && isAdminYayasan();
       }
+    }
+
+    // Status untuk pelapor: dibuka dengan kunci, tidak bisa didaftar
+    match /statusPublik/{kunci} {
+      allow get: if isKunci(kunci);
+      allow create: if isKunci(kunci) && isSalinanStatus(incoming(), kunci);
+      allow update: if isKunci(kunci) && isActiveAdmin() && canAccessUnit(existing().unitId)
+        && incoming().reportId == existing().reportId && isSalinanStatus(incoming(), kunci);
+      allow delete: if isKunci(kunci) && isAdminYayasan();
+    }
+
+    // Halaman bagian tujuan: dibuka dengan kunci selama masih berlaku, tidak bisa didaftar
+    match /tindakLanjut/{kunci} {
+      allow get: if isKunci(kunci) && (resource == null || existing().berlakuSampai > request.time);
+      allow create, update: if isKunci(kunci) && isActiveAdmin() && canAccessUnit(incoming().unitId)
+        && isSalinanTindakLanjut(incoming(), kunci);
+      allow delete: if isKunci(kunci) && isActiveAdmin() && canAccessUnit(existing().unitId);
     }
 
     // Audit Logs (Hanya admin dapat membaca dan mencatat audit log; admin unit dibatasi unitId-nya)

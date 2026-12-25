@@ -109,9 +109,9 @@ export function HomePage({ units, onNavigate }: HomePageProps) {
           <div className="w-10 h-10 rounded-xl bg-[#E8F3ED] text-[#0D5C3B] flex items-center justify-center mb-3">
             <Lock className="w-5 h-5" />
           </div>
-          <h2 className="text-base font-bold text-[#0F2419] mb-1">Privasi Terjaga dengan PIN</h2>
+          <h2 className="text-base font-bold text-[#0F2419] mb-1">Privasi Terjaga dengan Kode Rahasia</h2>
           <p className="text-sm text-[#4A6355] leading-relaxed">
-            Setiap laporan dilindungi Kode Tiket dan PIN 4 digit terenkripsi. Hanya admin berwenang yang dapat membaca laporan.
+            Status laporan hanya bisa dibuka dengan Kode Tiket dan Kode Rahasia milik Anda. Isi laporan hanya dibaca admin dan bagian yang menanganinya.
           </p>
         </div>
 
@@ -155,9 +155,9 @@ export function HomePage({ units, onNavigate }: HomePageProps) {
 
           <div className="space-y-1.5">
             <span className="text-xs font-mono font-semibold text-[#0D5C3B] tabular-nums">02</span>
-            <h3 className="text-base font-bold text-[#0F2419]">Simpan Kode Tiket &amp; PIN</h3>
+            <h3 className="text-base font-bold text-[#0F2419]">Simpan Kode Tiket &amp; Kode Rahasia</h3>
             <p className="text-sm text-[#4A6355] leading-relaxed">
-              Setelah terkirim, sistem memberikan kode tiket unik format LT-UNIT-YYMM-XXXX beserta PIN 4 digit acak.
+              Setelah terkirim, Anda menerima kode tiket dan kode rahasia. Simpan keduanya untuk mengecek perkembangan laporan.
             </p>
           </div>
 

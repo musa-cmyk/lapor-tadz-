@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "announcements": [
+    {
+      "id": "2026-12-25-kode-rahasia",
+      "type": "info",
+      "title": "Kode Rahasia menggantikan PIN",
+      "body": "Setiap laporan sekarang dilindungi Kode Rahasia 8 huruf dan angka. Simpan bersama Kode Tiket setelah laporan terkirim.",
+      "date": "2026-12-25",
+      "pinned": false
+    }
+  ]
+}

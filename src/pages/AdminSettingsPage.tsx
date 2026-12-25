@@ -8,13 +8,17 @@ import {
   type AuditLogItem,
   type CategoryItem,
   type DepartmentItem,
+  type ReportRecord,
   type UnitItem,
 } from '../types';
 import {
+  bagianContoh,
   deleteAdminUser,
   deleteCategoryAdmin,
   deleteDepartmentAdmin,
   deleteUnitAdmin,
+  hapusDataVersiAwal,
+  laporanVersiAwal,
   saveAdminUser,
   saveCategoryAdmin,
   saveDepartmentAdmin,
@@ -23,6 +27,7 @@ import {
 
 interface AdminSettingsPageProps {
   admin: AdminUser;
+  reports: ReportRecord[];
   units: UnitItem[];
   categories: CategoryItem[];
   departments: DepartmentItem[];
@@ -33,6 +38,7 @@ interface AdminSettingsPageProps {
 
 export function AdminSettingsPage({
   admin,
+  reports,
   units,
   categories,
   departments,
@@ -43,6 +49,9 @@ export function AdminSettingsPage({
   const [tab, setTab] = useState<'units' | 'categories' | 'departments' | 'admins' | 'logs'>('units');
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [yakinHapus, setYakinHapus] = useState(false);
+  const jumlahLama = reports.filter(laporanVersiAwal).length;
+  const jumlahBagianContoh = departments.filter(bagianContoh).length;
 
   // Form states
   const [unitCode, setUnitCode] = useState('');
@@ -70,6 +79,21 @@ export function AdminSettingsPage({
         </p>
       </div>
     );
+  }
+
+  async function handleHapusVersiAwal() {
+    setSaving(true);
+    setStatusMsg('');
+    try {
+      await hapusDataVersiAwal(reports, departments, admin);
+      setStatusMsg('Data versi awal sudah dihapus.');
+      await onRefreshSettings();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Gagal menghapus data versi awal.');
+    } finally {
+      setYakinHapus(false);
+      setSaving(false);
+    }
   }
 
   async function handleAddUnit(e: FormEvent) {
@@ -216,6 +240,35 @@ export function AdminSettingsPage({
       {statusMsg && (
         <div className="p-3.5 rounded-2xl bg-[#E8F3ED] border border-[#B7DBC7] text-sm text-[#0D5C3B] font-medium">
           {statusMsg}
+        </div>
+      )}
+
+      {jumlahLama + jumlahBagianContoh > 0 && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 text-sm text-amber-900 space-y-3">
+          <p>
+            Ada <strong>{jumlahLama} laporan</strong> dan <strong>{jumlahBagianContoh} bagian tujuan contoh</strong>{' '}
+            dari versi awal aplikasi. Laporan itu hanya bisa dibaca, dan nomor WhatsApp bagian contohnya karangan.
+            Sebaiknya dihapus sebelum aplikasi dipakai.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {yakinHapus && (
+              <button
+                type="button"
+                onClick={() => setYakinHapus(false)}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-amber-300 bg-white font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => (yakinHapus ? void handleHapusVersiAwal() : setYakinHapus(true))}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-amber-700 text-white font-semibold disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Menghapus...' : yakinHapus ? 'Ya, hapus permanen' : 'Hapus data versi awal'}
+            </button>
+          </div>
         </div>
       )}
 

@@ -7,36 +7,10 @@ import {
   Phone,
   Trash2,
 } from 'lucide-react';
-import {
-  formatTanggalId,
-  formatWaktuId,
-  type ReportPriority,
-  type ReportStatus,
-  type TimelineEntry,
-} from '../types';
+import { formatTanggalId, formatWaktuId, type FollowupView } from '../types';
 import { PriorityIndicator, StatusIndicator } from '../components/StatusBadge';
 import { compressImageTo300KB, type CompressedImageResult } from '../utils/imageCompressor';
-import { createPublicSubmissionInFirestore } from '../services/firestoreService';
-
-interface FollowupPayload {
-  reportId: string;
-  ticketCode: string;
-  unitId: string;
-  kelas: string;
-  kategori: string;
-  judul: string;
-  kronologi: string;
-  tanggalKejadian: string;
-  pelaporNama: string;
-  pelaporPeran: string;
-  pelaporWa: string;
-  status: ReportStatus;
-  prioritas: ReportPriority;
-  slaDeadlineMs: number;
-  forwardedDeptName: string;
-  followupExpiresAtMs: number;
-  linimasa: TimelineEntry[];
-}
+import { fetchFollowup, kirimTindakLanjut } from '../services/firestoreService';
 
 export function FollowupPage({
   token,
@@ -47,7 +21,8 @@ export function FollowupPage({
 }) {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
-  const [data, setData] = useState<FollowupPayload | null>(null);
+  const [data, setData] = useState<FollowupView | null>(null);
+  const [kunci, setKunci] = useState('');
 
   const [namaPetugas, setNamaPetugas] = useState('');
   const [tindakan, setTindakan] = useState('');
@@ -62,12 +37,14 @@ export function FollowupPage({
       setLoading(true);
       setErrorMsg('');
       try {
-        const res = await fetch(`/api/followup/${encodeURIComponent(token)}`);
-        const json = await res.json();
-        if (!res.ok) {
-          throw new Error(json.error || 'Tautan tindak lanjut tidak valid.');
+        const hasil = await fetchFollowup(token);
+        if (!hasil) {
+          throw new Error('Tautan ini salah, sudah diganti, atau sudah lewat 7 hari. Minta tautan baru kepada admin unit.');
         }
-        if (active) setData(json.followup as FollowupPayload);
+        if (active) {
+          setKunci(hasil.kunci);
+          setData(hasil.data);
+        }
       } catch (err) {
         if (active) {
           setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat tautan tindak lanjut.');
@@ -110,34 +87,7 @@ export function FollowupPage({
     setErrorMsg('');
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/followup/${encodeURIComponent(token)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          namaPetugas: namaPetugas.trim(),
-          tindakan: tindakan.trim(),
-          lampiranCount: attachments.length,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || 'Gagal menyimpan tindak lanjut.');
-      }
-
-      await createPublicSubmissionInFirestore(
-        json.reportId,
-        json.submissionId,
-        {
-          jenis: 'tindak_lanjut_bagian',
-          oleh: json.actorLabel,
-          pesan: tindakan.trim(),
-          rating: 0,
-          lampiranCount: attachments.length,
-        },
-        data.unitId,
-        attachments,
-      );
-
+      await kirimTindakLanjut(data, kunci, namaPetugas, tindakan, attachments);
       setSubmitted(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim tindak lanjut.');
@@ -198,7 +148,7 @@ export function FollowupPage({
     <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-6">
       <div>
         <p className="text-xs font-semibold text-[#0D5C3B] mb-1">
-          Tindak Lanjut Bagian Tujuan · Berlaku hingga {formatWaktuId(data.followupExpiresAtMs)}
+          Tindak Lanjut Bagian Tujuan · Berlaku hingga {formatWaktuId(data.berlakuSampaiMs)}
         </p>
         <h1 className="text-2xl font-extrabold text-[#0F2419]">
           {data.forwardedDeptName || 'Bagian Tujuan'}

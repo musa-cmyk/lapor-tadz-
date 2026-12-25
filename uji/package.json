@@ -1,0 +1,11 @@
+{
+  "name": "uji-lapor-tadz",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.0.0",
+    "firebase-tools": "^16.0.0",
+    "playwright-core": "^1.55.0"
+  }
+}

@@ -14,6 +14,7 @@ import {
 import {
   REPORT_PRIORITIES,
   REPORTER_ROLES,
+  calculateSlaDeadlineMs,
   type CategoryItem,
   type ReportPriority,
   type ReporterRole,
@@ -21,6 +22,7 @@ import {
 } from '../types';
 import { compressImageTo300KB, type CompressedImageResult } from '../utils/imageCompressor';
 import { createPublicReportInFirestore } from '../services/firestoreService';
+import { ambilWaktu, buatId, buatKodeRahasia, buatKodeTiket, hitungKunciStatus } from '../utils/kode';
 
 interface ReportFormPageProps {
   units: UnitItem[];
@@ -49,7 +51,7 @@ export function ReportFormPage({
   const [judul, setJudul] = useState('');
   const [kronologi, setKronologi] = useState('');
   const [tanggalKejadian, setTanggalKejadian] = useState(
-    () => new Date().toISOString().slice(0, 10),
+    () => new Date().toLocaleDateString('sv-SE'), // YYYY-MM-DD menurut jam setempat
   );
   const [prioritas, setPrioritas] = useState<ReportPriority>('Normal');
 
@@ -62,9 +64,9 @@ export function ReportFormPage({
   const [submitting, setSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState<{
     ticketCode: string;
-    pin: string;
+    kodeRahasia: string;
   } | null>(null);
-  const [copiedField, setCopiedField] = useState<'code' | 'pin' | 'both' | null>(null);
+  const [copiedField, setCopiedField] = useState<'code' | 'rahasia' | 'both' | null>(null);
 
   useEffect(() => {
     if (units.length === 0) return;
@@ -169,21 +171,13 @@ export function ReportFormPage({
 
     setSubmitting(true);
     try {
-      const prepRes = await fetch('/api/reports/prepare', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ unitId, prioritas }),
-      });
-      const prepData = await prepRes.json();
-      if (!prepRes.ok) {
-        throw new Error(prepData.error || 'Gagal menyiapkan kode tiket.');
-      }
-
-      const nowMs = prepData.createdAtMs as number;
+      const nowMs = await ambilWaktu();
+      const ticketCode = buatKodeTiket(unitId, nowMs);
+      const kodeRahasia = buatKodeRahasia();
       const reportPayload = {
-        id: prepData.reportId as string,
-        ticketCode: prepData.ticketCode as string,
-        pinHash: prepData.pinHash as string,
+        id: buatId('rep'),
+        ticketCode,
+        kunciStatus: await hitungKunciStatus(ticketCode, kodeRahasia),
         pelaporNama: pelaporNama.trim().slice(0, 120),
         pelaporPeran,
         unitId,
@@ -196,7 +190,7 @@ export function ReportFormPage({
         tanggalKejadian,
         status: 'Baru' as const,
         prioritas,
-        slaDeadlineMs: prepData.slaDeadlineMs as number,
+        slaDeadlineMs: calculateSlaDeadlineMs(nowMs, prioritas),
         lampiranCount: attachments.length,
         tanggapanPublik: [],
         catatanInternal: [],
@@ -223,17 +217,7 @@ export function ReportFormPage({
       };
 
       await createPublicReportInFirestore(reportPayload, attachments);
-
-      await fetch('/api/reports/confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ report: reportPayload }),
-      });
-
-      setSubmittedTicket({
-        ticketCode: prepData.ticketCode,
-        pin: prepData.pin,
-      });
+      setSubmittedTicket({ ticketCode, kodeRahasia });
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Terjadi kendala saat mengirim laporan. Coba lagi.',
@@ -243,7 +227,7 @@ export function ReportFormPage({
     }
   }
 
-  async function copyText(text: string, field: 'code' | 'pin' | 'both') {
+  async function copyText(text: string, field: 'code' | 'rahasia' | 'both') {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
@@ -264,8 +248,9 @@ export function ReportFormPage({
             Laporan Berhasil Dikirim
           </h1>
           <p className="text-sm text-[#4A6355] leading-relaxed mb-6">
-            Simpan baik-baik <strong>Kode Tiket</strong> dan <strong>PIN 4 digit</strong> di bawah
-            ini. Keduanya diperlukan untuk memantau perkembangan laporan Anda di halaman Cek Status.
+            Simpan <strong>Kode Tiket</strong> dan <strong>Kode Rahasia</strong> ini sekarang, misalnya
+            dengan tangkapan layar. Kode rahasia hanya tampil sekali dan tidak bisa dilihat admin.
+            Keduanya diperlukan di halaman Cek Status.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
@@ -294,17 +279,17 @@ export function ReportFormPage({
             </div>
 
             <div className="bg-[#F7FAF8] border border-[#D4E2DA] rounded-2xl p-4">
-              <p className="text-xs font-medium text-[#4A6355] mb-1">PIN Akses (4 Digit)</p>
+              <p className="text-xs font-medium text-[#4A6355] mb-1">Kode Rahasia</p>
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-2xl font-bold tracking-widest text-[#0D5C3B] tabular-nums">
-                  {submittedTicket.pin}
+                <span className="font-mono text-lg font-bold tracking-wider whitespace-nowrap text-[#0D5C3B]">
+                  {submittedTicket.kodeRahasia}
                 </span>
                 <button
                   type="button"
-                  onClick={() => copyText(submittedTicket.pin, 'pin')}
+                  onClick={() => copyText(submittedTicket.kodeRahasia, 'rahasia')}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#D4E2DA] text-xs font-semibold text-[#0D5C3B] hover:bg-[#EFF5F1] cursor-pointer"
                 >
-                  {copiedField === 'pin' ? (
+                  {copiedField === 'rahasia' ? (
                     <>
                       <Check className="w-3.5 h-3.5" /> Tersalin
                     </>
@@ -323,7 +308,7 @@ export function ReportFormPage({
               type="button"
               onClick={() =>
                 copyText(
-                  `Kode Tiket: ${submittedTicket.ticketCode}\nPIN: ${submittedTicket.pin}`,
+                  `Kode Tiket: ${submittedTicket.ticketCode}\nKode Rahasia: ${submittedTicket.kodeRahasia}`,
                   'both',
                 )
               }
@@ -331,11 +316,11 @@ export function ReportFormPage({
             >
               {copiedField === 'both' ? (
                 <>
-                  <Check className="w-4 h-4 text-[#0D5C3B]" /> Kode &amp; PIN Tersalin
+                  <Check className="w-4 h-4 text-[#0D5C3B]" /> Kedua Kode Tersalin
                 </>
               ) : (
                 <>
-                  <Copy className="w-4 h-4 text-[#0D5C3B]" /> Salin Kode &amp; PIN
+                  <Copy className="w-4 h-4 text-[#0D5C3B]" /> Salin Kedua Kode
                 </>
               )}
             </button>

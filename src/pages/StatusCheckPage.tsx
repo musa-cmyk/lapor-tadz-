@@ -15,11 +15,13 @@ import {
   type PublicReportStatusView,
 } from '../types';
 import { PriorityIndicator, StatusIndicator } from '../components/StatusBadge';
-import { createPublicSubmissionInFirestore } from '../services/firestoreService';
+import { fetchPublicStatus, kirimBalasan, kirimPenilaian } from '../services/firestoreService';
+import { hitungKunciStatus, kodeRahasiaLengkap, rapikanKodeRahasia } from '../utils/kode';
 
 export function StatusCheckPage() {
   const [ticketCode, setTicketCode] = useState('');
-  const [pin, setPin] = useState('');
+  const [kodeRahasia, setKodeRahasia] = useState('');
+  const [kunci, setKunci] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [report, setReport] = useState<PublicReportStatusView | null>(null);
@@ -41,21 +43,17 @@ export function StatusCheckPage() {
     setReplySuccess('');
     setRatingSuccess('');
     setLoading(true);
+    setReport(null);
     try {
-      const res = await fetch('/api/status/check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketCode: ticketCode.trim().toUpperCase(),
-          pin: pin.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setReport(null);
-        throw new Error(data.error || 'Gagal memeriksa status laporan.');
+      if (!kodeRahasiaLengkap(kodeRahasia)) {
+        throw new Error('Kode rahasia terdiri dari 8 huruf dan angka, contoh: K7M4-Q9XP.');
       }
-      setReport(data.report as PublicReportStatusView);
+      const hasil = await fetchPublicStatus(ticketCode, kodeRahasia);
+      if (!hasil) {
+        throw new Error('Kode tiket atau kode rahasia tidak cocok. Periksa lagi penulisannya.');
+      }
+      setKunci(await hitungKunciStatus(ticketCode, kodeRahasia));
+      setReport(hasil);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal memeriksa status.');
     } finally {
@@ -70,31 +68,9 @@ export function StatusCheckPage() {
     setReplySuccess('');
     setReplying(true);
     try {
-      const res = await fetch('/api/status/reply', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketCode: report.ticketCode,
-          pin: pin.trim(),
-          pesan: replyText.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal mengirim balasan.');
-      }
-
-      await createPublicSubmissionInFirestore(data.reportId, data.submissionId, {
-        jenis: 'balasan_pelapor',
-        oleh: data.pelaporNama || 'Pelapor',
-        pesan: replyText.trim(),
-        rating: 0,
-        lampiranCount: 0,
-      });
-
-      setReport(data.report as PublicReportStatusView);
+      await kirimBalasan(report.reportId, kunci, replyText);
       setReplyText('');
-      setReplySuccess('Informasi tambahan berhasil dikirim ke admin unit.');
+      setReplySuccess('Informasi tambahan terkirim. Balasan Anda tampil di sini setelah dibuka admin unit.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim balasan.');
     } finally {
@@ -109,30 +85,8 @@ export function StatusCheckPage() {
     setRatingSuccess('');
     setRatingSubmitting(true);
     try {
-      const res = await fetch('/api/status/rate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketCode: report.ticketCode,
-          pin: pin.trim(),
-          rating: ratingVal,
-          comment: ratingComment.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal menyimpan penilaian.');
-      }
-
-      await createPublicSubmissionInFirestore(data.reportId, data.submissionId, {
-        jenis: 'penilaian_pelapor',
-        oleh: data.pelaporNama || 'Pelapor',
-        pesan: ratingComment.trim(),
-        rating: ratingVal,
-        lampiranCount: 0,
-      });
-
-      setReport(data.report as PublicReportStatusView);
+      await kirimPenilaian(report.reportId, kunci, ratingVal, ratingComment);
+      setReport({ ...report, rating: ratingVal, ratingComment: ratingComment.trim() });
       setRatingSuccess('Jazakumullahu khairan. Penilaian Anda telah tersimpan.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim penilaian.');
@@ -148,7 +102,7 @@ export function StatusCheckPage() {
       <div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0F2419]">Cek Status Laporan</h1>
         <p className="text-sm text-[#4A6355] mt-1">
-          Masukkan Kode Tiket dan PIN 4 digit untuk melihat linimasa penanganan dan tanggapan resmi sekolah.
+          Masukkan Kode Tiket dan Kode Rahasia untuk melihat linimasa penanganan dan tanggapan resmi sekolah.
         </p>
       </div>
 
@@ -167,24 +121,28 @@ export function StatusCheckPage() {
               required
               value={ticketCode}
               onChange={(e) => setTicketCode(e.target.value.toUpperCase())}
-              placeholder="LT-SD-2612-0001"
+              placeholder="LT-SD-2612-K7M4Q"
+              autoCapitalize="characters"
+              autoComplete="off"
+              spellCheck={false}
               className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#D4E2DA] bg-white font-mono text-sm uppercase focus:outline-none focus:border-[#0D5C3B]"
             />
           </div>
 
           <div className="sm:col-span-5">
-            <label className="block text-sm font-semibold text-[#0F2419] mb-1.5" htmlFor="pinCode">
-              PIN 4 Digit
+            <label className="block text-sm font-semibold text-[#0F2419] mb-1.5" htmlFor="kodeRahasia">
+              Kode Rahasia
             </label>
             <input
-              id="pinCode"
-              type="password"
-              inputMode="numeric"
-              maxLength={4}
+              id="kodeRahasia"
+              type="text"
               required
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder="••••"
+              value={kodeRahasia}
+              onChange={(e) => setKodeRahasia(rapikanKodeRahasia(e.target.value))}
+              placeholder="XXXX-XXXX"
+              autoCapitalize="characters"
+              autoComplete="off"
+              spellCheck={false}
               className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#D4E2DA] bg-white font-mono text-sm tracking-widest focus:outline-none focus:border-[#0D5C3B]"
             />
           </div>
@@ -193,7 +151,7 @@ export function StatusCheckPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
           <p className="inline-flex items-center gap-1.5 text-xs text-[#4A6355]">
             <Lock className="w-3.5 h-3.5 text-[#0D5C3B]" />
-            Keamanan terjaga: maksimal 5 kali percobaan PIN salah per jam.
+            Hanya pemegang kedua kode ini yang bisa membuka status laporan.
           </p>
           <button
             type="submit"

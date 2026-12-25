@@ -28,9 +28,11 @@ import {
   fetchAllUnitsAdmin,
   fetchAuditLogs,
   fetchDepartmentsAdmin,
+  laporanVersiAwal,
   reconcilePendingSubmissions,
   seedInitialFirestoreDataIfEmpty,
 } from '../services/firestoreService';
+import { Lonceng } from '../standar/Lonceng';
 import { AdminDashboardPage } from './AdminDashboardPage';
 import { AdminRekapPage } from './AdminRekapPage';
 import { AdminSettingsPage } from './AdminSettingsPage';
@@ -54,54 +56,12 @@ export function AdminPortal({ currentPath, onNavigate }: AdminPortalProps) {
   const [adminsList, setAdminsList] = useState<AdminUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
 
-  const syncWithServer = useCallback(async (reps: ReportRecord[]) => {
-    const idToken = await auth.currentUser?.getIdToken();
-    if (!idToken) return null;
-    const res = await fetch('/api/admin/sync', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({ reports: reps }),
-    });
-    if (!res.ok) return null;
-    return res.json();
-  }, []);
-
   const loadWorkspaceData = useCallback(
     async (profile: AdminUser) => {
       setLoadingData(true);
       try {
-        const idToken = await auth.currentUser?.getIdToken();
-        let syncInfo: {
-          sampleReports?: ReportRecord[];
-          pendingSubmissions?: Record<string, Array<{
-            id: string;
-            reportId: string;
-            jenis: 'balasan_pelapor' | 'penilaian_pelapor' | 'tindak_lanjut_bagian';
-            oleh: string;
-            pesan: string;
-            rating: number;
-            lampiranCount: number;
-            waktuMs: number;
-          }>>;
-        } | null = null;
-
-        if (idToken) {
-          const res = await fetch('/api/admin/sync', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`,
-            },
-            body: JSON.stringify({ reports: [] }),
-          });
-          if (res.ok) syncInfo = await res.json();
-        }
-
         if (profile.peran === 'admin_yayasan') {
-          await seedInitialFirestoreDataIfEmpty(profile, syncInfo?.sampleReports || []);
+          await seedInitialFirestoreDataIfEmpty(profile);
         }
 
         const [fetchedUnits, fetchedCats, fetchedDepts, fetchedReports] = await Promise.all([
@@ -111,25 +71,13 @@ export function AdminPortal({ currentPath, onNavigate }: AdminPortalProps) {
           fetchAdminReports(profile),
         ]);
 
-        // Reconcile any unauthenticated submissions from pelapor or bagian tujuan
+        // Satu laporan yang gagal diproses tidak boleh menghalangi dasbor terbuka.
         const reconciled: ReportRecord[] = [];
         for (const r of fetchedReports) {
-          const pendingForReport = syncInfo?.pendingSubmissions?.[r.id] || [];
-          const updatedRep = await reconcilePendingSubmissions(r, profile, pendingForReport);
-          reconciled.push(updatedRep);
-          if (pendingForReport.length > 0 && idToken) {
-            await fetch('/api/admin/clear-submissions', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`,
-              },
-              body: JSON.stringify({ reportId: r.id }),
-            });
-          }
+          reconciled.push(
+            laporanVersiAwal(r) ? r : await reconcilePendingSubmissions(r, profile).catch(() => r),
+          );
         }
-
-        await syncWithServer(reconciled);
 
         setUnits(fetchedUnits);
         setCategories(fetchedCats);
@@ -151,7 +99,7 @@ export function AdminPortal({ currentPath, onNavigate }: AdminPortalProps) {
         setLoadingData(false);
       }
     },
-    [syncWithServer],
+    [],
   );
 
   useEffect(() => {
@@ -365,6 +313,7 @@ export function AdminPortal({ currentPath, onNavigate }: AdminPortalProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Lonceng />
             <button
               type="button"
               disabled={loadingData}
@@ -421,6 +370,7 @@ export function AdminPortal({ currentPath, onNavigate }: AdminPortalProps) {
           ) : isSettings ? (
             <AdminSettingsPage
               admin={adminProfile}
+              reports={reports}
               units={units}
               categories={categories}
               departments={departments}
@@ -438,9 +388,6 @@ export function AdminPortal({ currentPath, onNavigate }: AdminPortalProps) {
               onReportsUpdated={(updated) =>
                 setReports((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
               }
-              onSyncServer={async (reps) => {
-                await syncWithServer(reps);
-              }}
             />
           )}
         </main>

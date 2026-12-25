@@ -8,6 +8,7 @@ import { HomePage } from './pages/HomePage';
 import { ReportFormPage } from './pages/ReportFormPage';
 import { StatusCheckPage } from './pages/StatusCheckPage';
 import { FollowupPage } from './pages/FollowupPage';
+import { TentangPage } from './pages/TentangPage';
 import { AdminPortal } from './pages/AdminPortal';
 
 function getLocationState() {
@@ -71,6 +72,12 @@ export default function App() {
     content = (
       <PublicLayout currentPath={pathname} onNavigate={navigate}>
         <StatusCheckPage />
+      </PublicLayout>
+    );
+  } else if (pathname === '/tentang') {
+    content = (
+      <PublicLayout currentPath={pathname} onNavigate={navigate}>
+        <TentangPage />
       </PublicLayout>
     );
   } else {

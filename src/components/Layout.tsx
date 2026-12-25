@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { Lonceng } from '../standar/Lonceng';
+import { APLIKASI } from '../standar/config';
 import { FilePlus2, Home, SearchCheck, Shield } from 'lucide-react';
 
 interface PublicLayoutProps {
@@ -50,7 +52,8 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
             ))}
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <Lonceng />
             <button
               type="button"
               onClick={() => onNavigate('/lapor')}
@@ -62,7 +65,15 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
         </div>
       </header>
 
-      <main className="flex-1 pb-20 md:pb-12">{children}</main>
+      <main className="flex-1 pb-8 md:pb-12">{children}</main>
+
+      <button
+        type="button"
+        onClick={() => onNavigate('/tentang')}
+        className="md:hidden pb-20 text-center text-xs text-[#4A6355] cursor-pointer"
+      >
+        {APLIKASI.atribusi}
+      </button>
 
       <footer className="hidden md:block border-t border-[#E2EBE6] bg-white">
         <div className="max-w-6xl mx-auto px-6 py-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#4A6355]">
@@ -88,6 +99,13 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
               className="hover:text-[#0D5C3B] cursor-pointer"
             >
               Masuk Admin
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/tentang')}
+              className="hover:text-[#0D5C3B] cursor-pointer"
+            >
+              {APLIKASI.atribusi}
             </button>
           </div>
         </div>

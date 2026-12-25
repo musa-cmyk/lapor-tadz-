@@ -7,9 +7,10 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
-  updateDoc,
+  writeBatch,
   where,
   Timestamp,
 } from 'firebase/firestore';
@@ -20,7 +21,9 @@ import {
   type AuditLogItem,
   type CategoryItem,
   type DepartmentItem,
+  type FollowupView,
   type LampiranItem,
+  type PublicReportStatusView,
   type ReportRecord,
   type ReportSubmissionItem,
   type UnitItem,
@@ -28,11 +31,13 @@ import {
 import {
   SEED_ADMINS,
   SEED_CATEGORIES,
-  SEED_DEPARTMENTS,
   SEED_UNITS,
 } from '../data/seedData';
 import { OperationType, handleFirestoreError } from './firestoreErrors';
 import type { CompressedImageResult } from '../utils/imageCompressor';
+import { buatId, buatToken, hitungKunciStatus, sidik } from '../utils/kode';
+
+const TUJUH_HARI_MS = 7 * 24 * 60 * 60 * 1000;
 
 function toMillis(val: unknown): number {
   if (typeof val === 'number') return val;
@@ -107,119 +112,152 @@ export async function checkAdminAuthorization(email: string, displayName: string
   }
 }
 
+/** Bagian laporan yang boleh dilihat pelapor. Aturan database menolak isi lain. */
+function salinanStatus(r: Omit<ReportRecord, 'createdAt' | 'updatedAt'>): PublicReportStatusView {
+  return {
+    reportId: r.id,
+    ticketCode: r.ticketCode,
+    unitId: r.unitId,
+    kelas: r.kelas,
+    kategori: r.kategori,
+    judul: r.judul,
+    tanggalKejadian: r.tanggalKejadian,
+    status: r.status,
+    prioritas: r.prioritas,
+    slaDeadlineMs: r.slaDeadlineMs,
+    tanggapanPublik: r.tanggapanPublik,
+    linimasa: r.linimasa,
+    rating: r.rating,
+    ratingComment: r.ratingComment,
+    forwardedDeptName: r.forwardedDeptName,
+  };
+}
+
+/** Laporan, salinan status, dan foto dikirim sekaligus: semuanya masuk atau tidak sama sekali. */
 export async function createPublicReportInFirestore(
   report: Omit<ReportRecord, 'createdAt' | 'updatedAt'>,
   attachments: CompressedImageResult[],
 ): Promise<void> {
-  const reportPath = `reports/${report.id}`;
-  try {
-    const docPayload = {
-      ticketCode: report.ticketCode,
-      pinHash: report.pinHash,
-      pelaporNama: report.pelaporNama,
-      pelaporPeran: report.pelaporPeran,
+  const { id, createdAtMs: _c, updatedAtMs: _u, ...isi } = report;
+  const batch = writeBatch(db);
+  const ref = doc(db, 'reports', id);
+  batch.set(ref, { ...isi, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  batch.set(doc(db, 'statusPublik', report.kunciStatus), { ...salinanStatus(report), updatedAt: serverTimestamp() });
+  attachments.slice(0, 3).forEach((img, i) => {
+    batch.set(doc(ref, 'lampiran', `foto_${i + 1}`), {
+      reportId: id,
       unitId: report.unitId,
-      kelas: report.kelas,
-      pelaporWa: report.pelaporWa,
-      persetujuanPrivasi: true,
-      kategori: report.kategori,
-      judul: report.judul,
-      kronologi: report.kronologi,
-      tanggalKejadian: report.tanggalKejadian,
-      status: 'Baru',
-      prioritas: report.prioritas,
-      slaDeadlineMs: report.slaDeadlineMs,
-      lampiranCount: attachments.length,
-      tanggapanPublik: [],
-      catatanInternal: [],
-      linimasa: report.linimasa,
-      escalatedToYayasan: false,
-      escalationReason: '',
-      forwardedDeptId: '',
-      forwardedDeptName: '',
-      followupTokenHash: '',
-      followupExpiresAtMs: 0,
-      rating: 0,
-      ratingComment: '',
+      sumber: 'pelapor',
+      kunci: report.kunciStatus,
+      namaFile: img.namaFile,
+      mimeType: img.mimeType,
+      sizeBytes: img.sizeBytes,
+      dataUrl: img.dataUrl,
       createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    await setDoc(doc(db, 'reports', report.id), docPayload);
+    });
+  });
+  try {
+    await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, reportPath);
-  }
-
-  for (let i = 0; i < attachments.length; i++) {
-    const img = attachments[i];
-    const attId = `att_${Date.now()}_${i}`;
-    const attPath = `reports/${report.id}/lampiran/${attId}`;
-    try {
-      await setDoc(doc(db, 'reports', report.id, 'lampiran', attId), {
-        reportId: report.id,
-        unitId: report.unitId,
-        sumber: 'pelapor',
-        namaFile: img.namaFile,
-        mimeType: img.mimeType,
-        sizeBytes: img.sizeBytes,
-        dataUrl: img.dataUrl,
-        createdAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, attPath);
-    }
+    handleFirestoreError(error, OperationType.CREATE, `reports/${id}`);
   }
 }
 
-export async function createPublicSubmissionInFirestore(
+/** Mengembalikan null bila kode tiket atau kode rahasianya tidak cocok. */
+export async function fetchPublicStatus(kodeTiket: string, kodeRahasia: string): Promise<PublicReportStatusView | null> {
+  const kunci = await hitungKunciStatus(kodeTiket, kodeRahasia);
+  try {
+    const snap = await getDoc(doc(db, 'statusPublik', kunci));
+    return snap.exists() ? (snap.data() as PublicReportStatusView) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'statusPublik');
+  }
+}
+
+async function kirimTanpaLogin(
   reportId: string,
-  submissionId: string,
-  payload: {
-    jenis: 'balasan_pelapor' | 'penilaian_pelapor' | 'tindak_lanjut_bagian';
-    oleh: string;
-    pesan: string;
-    rating: number;
-    lampiranCount: number;
-  },
-  unitId?: string,
+  id: string,
+  isi: { jenis: ReportSubmissionItem['jenis']; kunci: string; oleh: string; pesan: string; rating: number },
+  unitId = '',
   attachments: CompressedImageResult[] = [],
 ): Promise<void> {
-  const subPath = `reports/${reportId}/submissions/${submissionId}`;
-  try {
-    await setDoc(doc(db, 'reports', reportId, 'submissions', submissionId), {
+  const batch = writeBatch(db);
+  const induk = doc(db, 'reports', reportId);
+  batch.set(doc(induk, 'submissions', id), {
+    ...isi,
+    reportId,
+    lampiranCount: attachments.length,
+    processed: false,
+    createdAt: serverTimestamp(),
+  });
+  attachments.forEach((img, i) => {
+    batch.set(doc(induk, 'lampiran', `${id}_${i + 1}`), {
       reportId,
-      jenis: payload.jenis,
-      oleh: payload.oleh.slice(0, 100),
-      pesan: payload.pesan.slice(0, 2000),
-      rating: payload.rating,
-      lampiranCount: payload.lampiranCount,
-      processed: false,
+      unitId,
+      sumber: 'tindak_lanjut',
+      kunci: isi.kunci,
+      namaFile: img.namaFile,
+      mimeType: img.mimeType,
+      sizeBytes: img.sizeBytes,
+      dataUrl: img.dataUrl,
       createdAt: serverTimestamp(),
     });
+  });
+  try {
+    await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, subPath);
+    handleFirestoreError(error, OperationType.CREATE, `reports/${reportId}/submissions`);
   }
+}
 
-  if (unitId && attachments.length > 0) {
-    for (let i = 0; i < attachments.length; i++) {
-      const img = attachments[i];
-      const attId = `tl_${Date.now()}_${i}`;
-      const attPath = `reports/${reportId}/lampiran/${attId}`;
-      try {
-        await setDoc(doc(db, 'reports', reportId, 'lampiran', attId), {
-          reportId,
-          unitId,
-          sumber: 'tindak_lanjut',
-          namaFile: img.namaFile,
-          mimeType: img.mimeType,
-          sizeBytes: img.sizeBytes,
-          dataUrl: img.dataUrl,
-          createdAt: serverTimestamp(),
-        });
-      } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, attPath);
-      }
-    }
+export async function kirimBalasan(reportId: string, kunci: string, pesan: string): Promise<void> {
+  await kirimTanpaLogin(reportId, buatId('balas'), {
+    jenis: 'balasan_pelapor', kunci, oleh: 'Pelapor', pesan: pesan.trim().slice(0, 2000), rating: 0,
+  });
+}
+
+/** ID tetap 'penilaian', jadi satu laporan hanya bisa dinilai sekali. */
+export async function kirimPenilaian(reportId: string, kunci: string, rating: number, komentar: string): Promise<void> {
+  await kirimTanpaLogin(reportId, 'penilaian', {
+    jenis: 'penilaian_pelapor', kunci, oleh: 'Pelapor', pesan: komentar.trim().slice(0, 500), rating,
+  });
+}
+
+/** Mengembalikan null bila tautannya salah, sudah diganti, atau sudah lewat 7 hari. */
+export async function fetchFollowup(token: string): Promise<{ kunci: string; data: FollowupView } | null> {
+  if (!/^[a-f0-9]{32,128}$/.test(token)) return null;
+  const kunci = await sidik(token);
+  try {
+    const snap = await getDoc(doc(db, 'tindakLanjut', kunci));
+    if (!snap.exists()) return null;
+    const isi = snap.data();
+    return { kunci, data: { ...(isi as FollowupView), berlakuSampaiMs: toMillis(isi.berlakuSampai) } };
+  } catch (error) {
+    if ((error as { code?: string }).code === 'permission-denied') return null;
+    handleFirestoreError(error, OperationType.GET, 'tindakLanjut');
   }
+}
+
+export async function kirimTindakLanjut(
+  data: FollowupView,
+  kunci: string,
+  namaPetugas: string,
+  tindakan: string,
+  attachments: CompressedImageResult[],
+): Promise<void> {
+  await kirimTanpaLogin(
+    data.reportId,
+    buatId('tl'),
+    {
+      jenis: 'tindak_lanjut_bagian',
+      kunci,
+      oleh: `${namaPetugas.trim()} (${data.forwardedDeptName || 'Bagian Tujuan'})`.slice(0, 100),
+      pesan: tindakan.trim().slice(0, 2000),
+      rating: 0,
+    },
+    data.unitId,
+    attachments,
+  );
 }
 
 export async function recordAuditLog(
@@ -244,10 +282,7 @@ export async function recordAuditLog(
   }
 }
 
-export async function seedInitialFirestoreDataIfEmpty(
-  admin: AdminUser,
-  sampleReports: Omit<ReportRecord, 'createdAt' | 'updatedAt'>[],
-): Promise<void> {
+export async function seedInitialFirestoreDataIfEmpty(admin: AdminUser): Promise<void> {
   if (admin.peran !== 'admin_yayasan') return;
 
   try {
@@ -291,63 +326,6 @@ export async function seedInitialFirestoreDataIfEmpty(
         });
       }
     }
-
-    const deptSnap = await getDocs(query(collection(db, 'departments'), limit(1)));
-    if (deptSnap.empty) {
-      for (const d of SEED_DEPARTMENTS) {
-        await setDoc(doc(db, 'departments', d.id), {
-          unitId: d.unitId,
-          nama: d.nama,
-          noWa: d.noWa,
-          aktif: d.aktif,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-
-    const repSnap = await getDocs(query(collection(db, 'reports'), limit(1)));
-    if (repSnap.empty && sampleReports.length > 0) {
-      for (const r of sampleReports) {
-        await setDoc(doc(db, 'reports', r.id), {
-          ticketCode: r.ticketCode,
-          pinHash: r.pinHash,
-          pelaporNama: r.pelaporNama,
-          pelaporPeran: r.pelaporPeran,
-          unitId: r.unitId,
-          kelas: r.kelas,
-          pelaporWa: r.pelaporWa,
-          persetujuanPrivasi: r.persetujuanPrivasi,
-          kategori: r.kategori,
-          judul: r.judul,
-          kronologi: r.kronologi,
-          tanggalKejadian: r.tanggalKejadian,
-          status: r.status,
-          prioritas: r.prioritas,
-          slaDeadlineMs: r.slaDeadlineMs,
-          lampiranCount: r.lampiranCount,
-          tanggapanPublik: r.tanggapanPublik,
-          catatanInternal: r.catatanInternal,
-          linimasa: r.linimasa,
-          escalatedToYayasan: r.escalatedToYayasan,
-          escalationReason: r.escalationReason,
-          forwardedDeptId: r.forwardedDeptId,
-          forwardedDeptName: r.forwardedDeptName,
-          followupTokenHash: r.followupTokenHash,
-          followupExpiresAtMs: r.followupExpiresAtMs,
-          rating: r.rating,
-          ratingComment: r.ratingComment,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await recordAuditLog(admin, {
-        aksi: 'Inisialisasi Data Contoh',
-        entitas: 'sistem',
-        entitasId: 'seed_v1',
-        unitId: '',
-        detail: 'Menambahkan 5 unit, 9 kategori, 3 bagian tujuan, dan 5 laporan contoh.',
-      });
-    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'seed');
   }
@@ -367,12 +345,10 @@ export async function fetchAdminReports(admin: AdminUser): Promise<ReportRecord[
     const snap = await getDocs(q);
     const list = snap.docs.map((d) => {
       const data = d.data();
-      const timeline = Array.isArray(data.linimasa) ? data.linimasa : [];
-      const firstTimelineMs = timeline[0]?.waktuMs;
       return {
         id: d.id,
         ...(data as Omit<ReportRecord, 'id'>),
-        createdAtMs: typeof firstTimelineMs === 'number' ? firstTimelineMs : toMillis(data.createdAt),
+        createdAtMs: toMillis(data.createdAt),
         updatedAtMs: toMillis(data.updatedAt),
       };
     });
@@ -385,7 +361,7 @@ export async function fetchAdminReports(admin: AdminUser): Promise<ReportRecord[
 export async function fetchReportAttachments(reportId: string): Promise<LampiranItem[]> {
   const path = `reports/${reportId}/lampiran`;
   try {
-    const q = query(collection(db, 'reports', reportId, 'lampiran'), limit(10));
+    const q = query(collection(db, 'reports', reportId, 'lampiran'), limit(30));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LampiranItem, 'id'>) }));
   } catch (error) {
@@ -393,208 +369,219 @@ export async function fetchReportAttachments(reportId: string): Promise<Lampiran
   }
 }
 
-export async function reconcilePendingSubmissions(
-  report: ReportRecord,
-  admin: AdminUser,
-  serverPending: Array<{
-    id: string;
-    reportId: string;
-    jenis: 'balasan_pelapor' | 'penilaian_pelapor' | 'tindak_lanjut_bagian';
-    oleh: string;
-    pesan: string;
-    rating: number;
-    lampiranCount: number;
-    waktuMs: number;
-  }> = [],
-): Promise<ReportRecord> {
+/** Memasukkan balasan, penilaian, dan tindak lanjut yang belum diproses ke laporan induknya. */
+export async function reconcilePendingSubmissions(report: ReportRecord, admin: AdminUser): Promise<ReportRecord> {
+  const ref = doc(db, 'reports', report.id);
   const subPath = `reports/${report.id}/submissions`;
-  let firestoreSubs: ReportSubmissionItem[] = [];
+  let hasil: { laporan: ReportRecord; jumlah: number } | null = null;
   try {
-    const q = query(
-      collection(db, 'reports', report.id, 'submissions'),
-      where('processed', '==', false),
-      limit(20),
-    );
-    const snap = await getDocs(q);
-    firestoreSubs = snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<ReportSubmissionItem, 'id'>),
-    }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, subPath);
-  }
+    const menunggu = await getDocs(query(collection(ref, 'submissions'), where('processed', '==', false), limit(20)));
+    if (menunggu.empty) return report;
 
-  // Combine Firestore unprocessed submissions & server pending queue deduplicated by ID
-  const combined = new Map<string, {
-    id: string;
-    jenis: ReportSubmissionItem['jenis'];
-    oleh: string;
-    pesan: string;
-    rating: number;
-    lampiranCount: number;
-    waktuMs: number;
-    inFirestore: boolean;
-  }>();
+    // Transaksi, supaya dua admin yang membuka dasbor bersamaan tidak mencatat kiriman yang sama dua kali.
+    hasil = await runTransaction(db, async (tx) => {
+      const induk = await tx.get(ref);
+      const kiriman = await Promise.all(menunggu.docs.map((d) => tx.get(d.ref)));
+      if (!induk.exists()) return null;
+      const r = { ...(induk.data() as Omit<ReportRecord, 'id'>), id: report.id };
+      const baru = kiriman
+        .filter((d) => d.exists() && d.data().processed === false)
+        .map((d) => ({ ref: d.ref, id: d.id, ...(d.data() as Omit<ReportSubmissionItem, 'id'>) }))
+        .map((k) => ({ ...k, waktuMs: toMillis(k.createdAt) }))
+        .sort((x, y) => x.waktuMs - y.waktuMs);
+      if (baru.length === 0) return null;
 
-  for (const s of firestoreSubs) {
-    combined.set(s.id, {
-      id: s.id,
-      jenis: s.jenis,
-      oleh: s.oleh,
-      pesan: s.pesan,
-      rating: s.rating,
-      lampiranCount: s.lampiranCount,
-      waktuMs: toMillis(s.createdAt),
-      inFirestore: true,
-    });
-  }
-  for (const s of serverPending) {
-    if (!combined.has(s.id)) {
-      combined.set(s.id, {
-        id: s.id,
-        jenis: s.jenis,
-        oleh: s.oleh,
-        pesan: s.pesan,
-        rating: s.rating,
-        lampiranCount: s.lampiranCount,
-        waktuMs: s.waktuMs,
-        inFirestore: false,
-      });
-    }
-  }
-
-  if (combined.size === 0) return report;
-
-  let nextStatus = report.status;
-  const nextPublic = [...(report.tanggapanPublik || [])];
-  const nextTimeline = [...(report.linimasa || [])];
-  let nextRating = report.rating;
-  let nextRatingComment = report.ratingComment;
-  let nextLampiranCount = report.lampiranCount;
-
-  const sorted = Array.from(combined.values()).sort((a, b) => a.waktuMs - b.waktuMs);
-  for (const sub of sorted) {
-    if (sub.jenis === 'balasan_pelapor') {
-      nextPublic.push({
-        id: `pub_${sub.id}`,
-        waktuMs: sub.waktuMs,
-        pengirim: sub.oleh,
-        peran: 'Pelapor',
-        pesan: sub.pesan,
-      });
-      nextTimeline.push({
-        id: `tl_${sub.id}`,
-        waktuMs: sub.waktuMs,
-        status: 'Diproses',
-        judul: 'Pelapor mengirim informasi tambahan',
-        keterangan: sub.pesan.slice(0, 220),
-        oleh: sub.oleh,
-      });
-      if (nextStatus === 'Perlu info') nextStatus = 'Diproses';
-    } else if (sub.jenis === 'penilaian_pelapor') {
-      nextRating = sub.rating;
-      nextRatingComment = sub.pesan;
-      nextTimeline.push({
-        id: `tl_${sub.id}`,
-        waktuMs: sub.waktuMs,
-        status: 'Selesai',
-        judul: `Pelapor memberi nilai ${sub.rating}/5`,
-        keterangan: sub.pesan || 'Penilaian kepuasan dikirim pelapor.',
-        oleh: sub.oleh,
-      });
-    } else if (sub.jenis === 'tindak_lanjut_bagian') {
-      nextPublic.push({
-        id: `pub_${sub.id}`,
-        waktuMs: sub.waktuMs,
-        pengirim: sub.oleh,
-        peran: 'Bagian Tujuan',
-        pesan: sub.pesan + (sub.lampiranCount > 0 ? ` [${sub.lampiranCount} foto bukti]` : ''),
-      });
-      nextTimeline.push({
-        id: `tl_${sub.id}`,
-        waktuMs: sub.waktuMs,
-        status: nextStatus === 'Diteruskan' ? 'Diproses' : nextStatus,
-        judul: 'Tindak lanjut dari Bagian Tujuan',
-        keterangan: sub.pesan.slice(0, 220),
-        oleh: sub.oleh,
-      });
-      if (nextStatus === 'Diteruskan' || nextStatus === 'Baru' || nextStatus === 'Diverifikasi') {
-        nextStatus = 'Diproses';
-      }
-      nextLampiranCount += sub.lampiranCount;
-    }
-
-    if (sub.inFirestore) {
-      try {
-        await updateDoc(doc(db, 'reports', report.id, 'submissions', sub.id), {
-          processed: true,
+      const publik = [...r.tanggapanPublik];
+      const linimasa = [...r.linimasa];
+      let { status, rating, ratingComment, lampiranCount } = r;
+      for (const k of baru) {
+        const oleh = k.jenis === 'tindak_lanjut_bagian' ? k.oleh : r.pelaporNama;
+        if (k.jenis === 'penilaian_pelapor') {
+          rating = k.rating;
+          ratingComment = k.pesan.slice(0, 500);
+          linimasa.push({
+            id: `tl_${k.id}`, waktuMs: k.waktuMs, status, oleh,
+            judul: `Pelapor memberi nilai ${k.rating}/5`,
+            keterangan: k.pesan.slice(0, 220) || 'Penilaian kepuasan dikirim pelapor.',
+          });
+          continue;
+        }
+        const dariBagian = k.jenis === 'tindak_lanjut_bagian';
+        if (dariBagian ? ['Baru', 'Diverifikasi', 'Diteruskan'].includes(status) : status === 'Perlu info') status = 'Diproses';
+        publik.push({
+          id: `pub_${k.id}`, waktuMs: k.waktuMs, pengirim: oleh,
+          peran: dariBagian ? 'Bagian Tujuan' : 'Pelapor',
+          pesan: k.pesan + (k.lampiranCount > 0 ? ` [${k.lampiranCount} foto bukti]` : ''),
         });
-      } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `${subPath}/${sub.id}`);
+        linimasa.push({
+          id: `tl_${k.id}`, waktuMs: k.waktuMs, status, oleh,
+          judul: dariBagian ? 'Tindak lanjut dari Bagian Tujuan' : 'Pelapor mengirim informasi tambahan',
+          keterangan: k.pesan.slice(0, 220),
+        });
+        lampiranCount = Math.min(10, lampiranCount + k.lampiranCount);
+        tx.update(k.ref, { processed: true });
       }
-    }
-  }
+      for (const k of baru) if (k.jenis === 'penilaian_pelapor') tx.update(k.ref, { processed: true });
 
-  try {
-    await updateDoc(doc(db, 'reports', report.id), {
-      status: nextStatus,
-      tanggapanPublik: nextPublic,
-      linimasa: nextTimeline,
-      rating: nextRating,
-      ratingComment: nextRatingComment,
-      lampiranCount: nextLampiranCount,
-      updatedAt: serverTimestamp(),
-    });
-    await recordAuditLog(admin, {
-      aksi: 'Sinkronisasi Kiriman Publik',
-      entitas: 'reports',
-      entitasId: report.id,
-      unitId: report.unitId,
-      detail: `Memproses ${sorted.length} pembaruan dari pelapor/bagian tujuan pada tiket ${report.ticketCode}.`,
+      const perubahan = {
+        status, rating, ratingComment, lampiranCount,
+        // Aturan database membatasi panjang riwayat; yang tertua dilepas lebih dulu.
+        tanggapanPublik: publik.slice(-50),
+        linimasa: linimasa.slice(-60),
+      };
+      const laporan = { ...r, ...perubahan };
+      tx.update(ref, { ...perubahan, updatedAt: serverTimestamp() });
+      tx.set(doc(db, 'statusPublik', r.kunciStatus), { ...salinanStatus(laporan), updatedAt: serverTimestamp() });
+      return { laporan, jumlah: baru.length };
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `reports/${report.id}`);
+    handleFirestoreError(error, OperationType.UPDATE, subPath);
   }
+  if (!hasil) return report;
 
-  return {
-    ...report,
-    status: nextStatus,
-    tanggapanPublik: nextPublic,
-    linimasa: nextTimeline,
-    rating: nextRating,
-    ratingComment: nextRatingComment,
-    lampiranCount: nextLampiranCount,
-    updatedAtMs: Date.now(),
-  };
+  await recordAuditLog(admin, {
+    aksi: 'Sinkronisasi Kiriman Publik',
+    entitas: 'reports',
+    entitasId: report.id,
+    unitId: report.unitId,
+    detail: `Memproses ${hasil.jumlah} pembaruan dari pelapor/bagian tujuan pada tiket ${report.ticketCode}.`,
+  });
+  return { ...hasil.laporan, createdAtMs: report.createdAtMs, updatedAtMs: Date.now() };
 }
 
+/** Laporan dan salinan statusnya selalu berubah bersama. */
 export async function updateReportFields(
-  reportId: string,
-  unitId: string,
-  ticketCode: string,
+  report: ReportRecord,
   updates: Partial<ReportRecord>,
   admin: AdminUser,
   auditAksi: string,
   auditDetail: string,
 ): Promise<void> {
-  const path = `reports/${reportId}`;
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'reports', report.id), { ...updates, updatedAt: serverTimestamp() });
+  batch.set(doc(db, 'statusPublik', report.kunciStatus), {
+    ...salinanStatus({ ...report, ...updates }),
+    updatedAt: serverTimestamp(),
+  });
   try {
-    const cleanUpdates = { ...updates, updatedAt: serverTimestamp() };
-    delete cleanUpdates.id;
-    delete cleanUpdates.createdAt;
-    delete cleanUpdates.createdAtMs;
-    delete cleanUpdates.updatedAtMs;
-    await updateDoc(doc(db, 'reports', reportId), cleanUpdates);
+    await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleFirestoreError(error, OperationType.UPDATE, `reports/${report.id}`);
   }
-
   await recordAuditLog(admin, {
     aksi: auditAksi,
     entitas: 'reports',
-    entitasId: reportId,
-    unitId,
-    detail: `${ticketCode}: ${auditDetail}`,
+    entitasId: report.id,
+    unitId: report.unitId,
+    detail: `${report.ticketCode}: ${auditDetail}`,
+  });
+}
+
+/** Membuat tautan 7 hari untuk bagian tujuan. Tautan sebelumnya langsung tidak berlaku. */
+export async function teruskanLaporan(
+  report: ReportRecord,
+  dept: DepartmentItem,
+  admin: AdminUser,
+): Promise<{ token: string; updates: Partial<ReportRecord> }> {
+  const token = buatToken();
+  const kunci = await sidik(token);
+  const nowMs = Date.now();
+  const berlakuSampaiMs = nowMs + TUJUH_HARI_MS;
+  const updates: Partial<ReportRecord> = {
+    status: 'Diteruskan',
+    forwardedDeptId: dept.id,
+    forwardedDeptName: dept.nama,
+    followupTokenHash: kunci,
+    followupExpiresAtMs: berlakuSampaiMs,
+    linimasa: [
+      ...report.linimasa,
+      {
+        id: `tl_fwd_${nowMs}`,
+        waktuMs: nowMs,
+        status: 'Diteruskan',
+        judul: `Diteruskan ke ${dept.nama}`,
+        keterangan: `Diteruskan oleh ${admin.nama} untuk ditindaklanjuti.`,
+        oleh: admin.nama,
+      },
+    ],
+  };
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'reports', report.id), { ...updates, updatedAt: serverTimestamp() });
+  batch.set(doc(db, 'statusPublik', report.kunciStatus), {
+    ...salinanStatus({ ...report, ...updates }),
+    updatedAt: serverTimestamp(),
+  });
+  if (report.followupTokenHash) batch.delete(doc(db, 'tindakLanjut', report.followupTokenHash));
+  batch.set(doc(db, 'tindakLanjut', kunci), {
+    reportId: report.id,
+    ticketCode: report.ticketCode,
+    unitId: report.unitId,
+    kelas: report.kelas,
+    kategori: report.kategori,
+    judul: report.judul,
+    kronologi: report.kronologi,
+    tanggalKejadian: report.tanggalKejadian,
+    pelaporNama: report.pelaporNama,
+    pelaporPeran: report.pelaporPeran,
+    pelaporWa: report.pelaporWa,
+    status: 'Diteruskan',
+    prioritas: report.prioritas,
+    slaDeadlineMs: report.slaDeadlineMs,
+    forwardedDeptName: dept.nama,
+    berlakuSampai: Timestamp.fromMillis(berlakuSampaiMs),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `reports/${report.id}`);
+  }
+  await recordAuditLog(admin, {
+    aksi: 'Teruskan Laporan',
+    entitas: 'reports',
+    entitasId: report.id,
+    unitId: report.unitId,
+    detail: `${report.ticketCode}: Diteruskan ke bagian "${dept.nama}" dengan tautan 7 hari.`,
+  });
+  return { token, updates };
+}
+
+/** Laporan dari versi awal (termasuk lima laporan contoh) belum punya kode rahasia dan tidak bisa diperbarui. */
+export function laporanVersiAwal(r: ReportRecord): boolean {
+  return !r.kunciStatus;
+}
+
+const BAGIAN_CONTOH = ['dept_sd_sarpras', 'dept_smp_kesiswaan', 'dept_ma_tahfidz'];
+
+export function bagianContoh(d: DepartmentItem): boolean {
+  return BAGIAN_CONTOH.includes(d.id) && d.noWa.startsWith('6281234567');
+}
+
+export async function hapusDataVersiAwal(
+  reports: ReportRecord[],
+  departments: DepartmentItem[],
+  actor: AdminUser,
+): Promise<void> {
+  const lama = reports.filter(laporanVersiAwal);
+  const bagian = departments.filter(bagianContoh);
+  try {
+    for (const r of lama) {
+      const ref = doc(db, 'reports', r.id);
+      for (const anak of ['lampiran', 'submissions']) {
+        for (const d of (await getDocs(collection(ref, anak))).docs) await deleteDoc(d.ref);
+      }
+      await deleteDoc(ref);
+    }
+    for (const d of bagian) await deleteDoc(doc(db, 'departments', d.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'reports');
+  }
+  await recordAuditLog(actor, {
+    aksi: 'Hapus Data Versi Awal',
+    entitas: 'sistem',
+    entitasId: 'versi_awal',
+    unitId: '',
+    detail: `Menghapus ${lama.length} laporan dan ${bagian.length} bagian tujuan contoh dari versi awal.`,
   });
 }
 

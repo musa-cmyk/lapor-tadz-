@@ -49,5 +49,14 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  // Rincian teknis cukup di konsol; yang tampil di layar harus bisa dibaca pelapor.
+  const kode = (error as { code?: string } | null)?.code ?? '';
+  throw new Error(
+    kode === 'permission-denied'
+      ? 'Permintaan ditolak. Muat ulang halaman lalu coba lagi. Bila tetap gagal, hubungi admin sekolah.'
+      : kode === 'resource-exhausted'
+        ? 'Kuota harian aplikasi sedang penuh. Silakan coba lagi besok atau hubungi admin sekolah.'
+        : 'Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.',
+    { cause: error },
+  );
 }

@@ -7,3 +7,7 @@ coverage/
 .env*
 !.env.example
 /data/
+uji/hasil/
+firestore-debug.log
+firebase-debug.log
+ui-debug.log

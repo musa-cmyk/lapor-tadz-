@@ -1,0 +1,36 @@
+name: Uji
+
+# Menguji aturan akses dan alur lengkap dengan Firebase tiruan yang hanya hidup selama workflow ini.
+on:
+  push:
+    paths-ignore: ["**.md", "docs/**", "meta/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uji:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - run: npm install --legacy-peer-deps --no-audit --no-fund --no-package-lock
+      - run: npm install --prefix uji --no-audit --no-fund --no-package-lock
+      - name: Periksa tipe dan rakit aplikasi asli
+        run: |
+          npm run lint && npm run build
+          if grep -rq masukUji dist; then echo "kait uji ikut terbawa ke aplikasi asli"; exit 1; fi
+      - name: Uji aturan akses
+        run: npx --prefix uji firebase emulators:exec --only firestore --project uji-aturan "node --test uji/aturan.test.mjs"
+      - name: Uji alur lengkap di browser
+        run: |
+          VITE_EMULATOR=1 npm run build
+          npx --prefix uji firebase emulators:exec --only firestore,auth --project "$(node -p "require('./firebase-applet-config.json').projectId")" "node uji/alur.mjs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: gambar, path: uji/hasil }

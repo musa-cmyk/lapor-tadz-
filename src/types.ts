@@ -84,7 +84,8 @@ export interface InternalNoteEntry {
 export interface ReportRecord {
   id: string;
   ticketCode: string;
-  pinHash: string;
+  /** SHA-256 dari kode tiket + kode rahasia; juga ID dokumen di statusPublik. */
+  kunciStatus: string;
   pelaporNama: string;
   pelaporPeran: ReporterRole;
   unitId: string;
@@ -132,8 +133,26 @@ export interface PublicReportStatusView {
   rating: number;
   ratingComment: string;
   forwardedDeptName: string;
-  createdAtMs: number;
-  updatedAtMs: number;
+}
+
+/** Yang boleh dilihat bagian tujuan lewat tautan tindak lanjut. */
+export interface FollowupView {
+  reportId: string;
+  ticketCode: string;
+  unitId: string;
+  kelas: string;
+  kategori: string;
+  judul: string;
+  kronologi: string;
+  tanggalKejadian: string;
+  pelaporNama: string;
+  pelaporPeran: string;
+  pelaporWa: string;
+  status: ReportStatus;
+  prioritas: ReportPriority;
+  slaDeadlineMs: number;
+  forwardedDeptName: string;
+  berlakuSampaiMs: number;
 }
 
 export interface LampiranItem {

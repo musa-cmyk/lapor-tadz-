@@ -120,7 +120,9 @@ export function AdminRekapPage({ reports, units, categories }: AdminRekapPagePro
       'Nilai Kepuasan',
     ];
     const escapeCell = (val: unknown) => {
-      const str = String(val ?? '').replace(/"/g, '""');
+      let str = String(val ?? '').replace(/"/g, '""');
+      // Isian pelapor yang diawali tanda ini bisa dijalankan Excel sebagai rumus.
+      if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
       return `"${str}"`;
     };
     const rows = reports.map((r) => [
