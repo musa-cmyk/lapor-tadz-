@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
+        with: { distribution: temurin, java-version: '25' }
       - run: npm install --legacy-peer-deps --no-audit --no-fund --no-package-lock
       - run: npm install --prefix uji --no-audit --no-fund --no-package-lock
       - name: Periksa tipe dan rakit aplikasi asli
