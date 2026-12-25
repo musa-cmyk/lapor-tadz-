@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # hanya dipakai langkah gambar README
 
 jobs:
   uji:
@@ -34,3 +34,23 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: gambar, path: uji/hasil }
+      # Tulis [gambar] di pesan commit setiap kali tampilan aplikasi berubah.
+      - name: Perbarui gambar README
+        if: contains(github.event.head_commit.message, '[gambar]')
+        run: |
+          node uji/gambar.mjs
+          pip install --quiet pillow
+          mkdir -p docs/gambar
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          for f in Path('uji/hasil/readme').glob('*.png'):
+              tujuan = Path('docs/gambar') / f'{f.stem}.webp'
+              for mutu in (88, 80, 70, 60, 50):
+                  Image.open(f).save(tujuan, quality=mutu, method=6)
+                  if tujuan.stat().st_size < 200_000: break
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/gambar
+          git diff --cached --quiet || { git commit -m "Perbarui gambar README"; git push origin "HEAD:${GITHUB_REF_NAME}"; }
