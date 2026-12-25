@@ -1,0 +1,450 @@
+{
+  "entities": {
+    "Unit": {
+      "title": "Unit Pendidikan",
+      "description": "Unit sekolah di bawah Yayasan Al Madinah (KB, TK, SD, SMP, MA).",
+      "type": "object",
+      "properties": {
+        "kode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "aktif": {
+          "type": "boolean"
+        },
+        "urutan": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["kode", "nama", "aktif", "urutan", "updatedAt"]
+    },
+    "Category": {
+      "title": "Kategori Laporan",
+      "description": "Kategori pengaduan dan apresiasi Yayasan Al Madinah.",
+      "type": "object",
+      "properties": {
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "deskripsi": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "aktif": {
+          "type": "boolean"
+        },
+        "urutan": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nama", "deskripsi", "aktif", "urutan", "updatedAt"]
+    },
+    "Department": {
+      "title": "Bagian Tujuan",
+      "description": "Unit kerja atau bagian tujuan penerusan tindak lanjut laporan.",
+      "type": "object",
+      "properties": {
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "noWa": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 25,
+          "pattern": "^[0-9+\\-\\s]+$"
+        },
+        "aktif": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["unitId", "nama", "noWa", "aktif", "updatedAt"]
+    },
+    "Admin": {
+      "title": "Akun Admin",
+      "description": "Daftar email admin unit atau admin yayasan yang diizinkan mengakses dasbor.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 150,
+          "pattern": "^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$"
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "peran": {
+          "type": "string",
+          "enum": ["admin_unit", "admin_yayasan"]
+        },
+        "unitId": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "aktif": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "nama", "peran", "unitId", "aktif", "updatedAt"]
+    },
+    "Report": {
+      "title": "Laporan Pengaduan",
+      "description": "Laporan dari wali murid atau guru Yayasan Al Madinah.",
+      "type": "object",
+      "properties": {
+        "ticketCode": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32,
+          "pattern": "^LT-[A-Z0-9]+-[0-9]{4}-[0-9]{4}$"
+        },
+        "pinHash": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 200
+        },
+        "pelaporNama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "pelaporPeran": {
+          "type": "string",
+          "enum": ["Wali Murid", "Guru"]
+        },
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "kelas": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "pelaporWa": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 25,
+          "pattern": "^[0-9+\\-\\s]+$"
+        },
+        "persetujuanPrivasi": {
+          "type": "boolean"
+        },
+        "kategori": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "judul": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 160
+        },
+        "kronologi": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 4000
+        },
+        "tanggalKejadian": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Baru", "Diverifikasi", "Diteruskan", "Diproses", "Perlu info", "Selesai", "Ditolak/Duplikat"]
+        },
+        "prioritas": {
+          "type": "string",
+          "enum": ["Darurat", "Tinggi", "Normal"]
+        },
+        "slaDeadlineMs": {
+          "type": "number"
+        },
+        "lampiranCount": {
+          "type": "number"
+        },
+        "tanggapanPublik": {
+          "type": "array"
+        },
+        "catatanInternal": {
+          "type": "array"
+        },
+        "linimasa": {
+          "type": "array"
+        },
+        "escalatedToYayasan": {
+          "type": "boolean"
+        },
+        "escalationReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "forwardedDeptId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "forwardedDeptName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "followupTokenHash": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "followupExpiresAtMs": {
+          "type": "number"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "ratingComment": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ticketCode",
+        "pinHash",
+        "pelaporNama",
+        "pelaporPeran",
+        "unitId",
+        "kelas",
+        "pelaporWa",
+        "persetujuanPrivasi",
+        "kategori",
+        "judul",
+        "kronologi",
+        "tanggalKejadian",
+        "status",
+        "prioritas",
+        "slaDeadlineMs",
+        "lampiranCount",
+        "tanggapanPublik",
+        "catatanInternal",
+        "linimasa",
+        "escalatedToYayasan",
+        "escalationReason",
+        "forwardedDeptId",
+        "forwardedDeptName",
+        "followupTokenHash",
+        "followupExpiresAtMs",
+        "rating",
+        "ratingComment",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Lampiran": {
+      "title": "Lampiran Foto Laporan",
+      "description": "Foto terkompresi maksimal 300 KB per foto disimpan langsung di subkoleksi Firestore.",
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unitId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "sumber": {
+          "type": "string",
+          "enum": ["pelapor", "tindak_lanjut"]
+        },
+        "namaFile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/webp", "image/png"]
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 450000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["reportId", "unitId", "sumber", "namaFile", "mimeType", "sizeBytes", "dataUrl", "createdAt"]
+    },
+    "ReportSubmission": {
+      "title": "Kiriman Pelapor atau Bagian Tujuan",
+      "description": "Balasan info tambahan, penilaian pelapor, atau hasil tindak lanjut dari bagian tujuan yang telah diverifikasi server.",
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jenis": {
+          "type": "string",
+          "enum": ["balasan_pelapor", "penilaian_pelapor", "tindak_lanjut_bagian"]
+        },
+        "oleh": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "pesan": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "rating": {
+          "type": "number"
+        },
+        "lampiranCount": {
+          "type": "number"
+        },
+        "processed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["reportId", "jenis", "oleh", "pesan", "rating", "lampiranCount", "processed", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "Log Audit",
+      "description": "Catatan setiap perubahan status, eskalasi, pengaturan, dan tindak lanjut.",
+      "type": "object",
+      "properties": {
+        "aksi": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "entitas": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "entitasId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "unitId": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "aktorEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 150
+        },
+        "aktorNama": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["aksi", "entitas", "entitasId", "unitId", "aktorEmail", "aktorNama", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/units/{unitId}": {
+      "schema": { "$ref": "#/entities/Unit" },
+      "description": "Daftar unit pendidikan Yayasan Al Madinah."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Daftar kategori laporan."
+    },
+    "/departments/{deptId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Daftar bagian tujuan tindak lanjut."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Daftar admin unit dan admin yayasan (kunci dokumen: email huruf kecil)."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Dokumen laporan pengaduan. Hanya dapat dibaca admin."
+    },
+    "/reports/{reportId}/lampiran/{lampiranId}": {
+      "schema": { "$ref": "#/entities/Lampiran" },
+      "description": "Lampiran foto terkompresi <= 300 KB. Hanya dapat dibaca admin."
+    },
+    "/reports/{reportId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ReportSubmission" },
+      "description": "Balasan pelapor, penilaian, dan tindak lanjut bagian tujuan. Hanya dapat dibaca admin."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Catatan audit perubahan sistem."
+    }
+  }
+}

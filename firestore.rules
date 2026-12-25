@@ -1,0 +1,309 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 3. Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 150 && id.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+    function isOwnerEmail() {
+      return isSignedIn() && callerEmail() == 'musaabdullah782@gmail.com';
+    }
+    function adminDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(callerEmail()));
+    }
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admins/$(callerEmail())).data;
+    }
+    function isActiveAdmin() {
+      return isOwnerEmail() || (adminDocExists() && adminDoc().aktif == true);
+    }
+    function isAdminYayasan() {
+      return isOwnerEmail() || (adminDocExists() && adminDoc().aktif == true && adminDoc().peran == 'admin_yayasan');
+    }
+    function isAdminUnitFor(unitId) {
+      return adminDocExists() && adminDoc().aktif == true && adminDoc().peran == 'admin_unit' && adminDoc().unitId == unitId;
+    }
+    function canAccessUnit(unitId) {
+      return isAdminYayasan() || isAdminUnitFor(unitId);
+    }
+
+    // 2. Validation Blueprints
+    function isValidUnit(data) {
+      return data.keys().hasAll(['kode', 'nama', 'aktif', 'urutan', 'updatedAt'])
+        && data.keys().hasOnly(['kode', 'nama', 'aktif', 'urutan', 'updatedAt'])
+        && data.kode is string && data.kode.size() >= 1 && data.kode.size() <= 10 && data.kode.matches('^[A-Z0-9_\\-]+$')
+        && data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 100
+        && data.aktif is bool
+        && data.urutan is number && data.urutan >= 0 && data.urutan <= 999
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['nama', 'deskripsi', 'aktif', 'urutan', 'updatedAt'])
+        && data.keys().hasOnly(['nama', 'deskripsi', 'aktif', 'urutan', 'updatedAt'])
+        && data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 100
+        && data.deskripsi is string && data.deskripsi.size() <= 250
+        && data.aktif is bool
+        && data.urutan is number && data.urutan >= 0 && data.urutan <= 999
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDepartment(data) {
+      return data.keys().hasAll(['unitId', 'nama', 'noWa', 'aktif', 'updatedAt'])
+        && data.keys().hasOnly(['unitId', 'nama', 'noWa', 'aktif', 'updatedAt'])
+        && data.unitId is string && data.unitId.size() >= 1 && data.unitId.size() <= 20 && data.unitId.matches('^[A-Z0-9_\\-]+$')
+        && data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 100
+        && data.noWa is string && data.noWa.size() >= 8 && data.noWa.size() <= 25 && data.noWa.matches('^[0-9+\\-\\s]+$')
+        && data.aktif is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['email', 'nama', 'peran', 'unitId', 'aktif', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'nama', 'peran', 'unitId', 'aktif', 'updatedAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 150 && data.email.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$')
+        && data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 120
+        && data.peran in ['admin_unit', 'admin_yayasan']
+        && data.unitId is string && data.unitId.size() <= 20
+        && (data.peran == 'admin_yayasan' || (data.unitId.size() >= 1 && data.unitId.matches('^[A-Z0-9_\\-]+$')))
+        && data.aktif is bool
+        && data.updatedAt == request.time;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'ticketCode', 'pinHash', 'pelaporNama', 'pelaporPeran', 'unitId', 'kelas',
+          'pelaporWa', 'persetujuanPrivasi', 'kategori', 'judul', 'kronologi',
+          'tanggalKejadian', 'status', 'prioritas', 'slaDeadlineMs', 'lampiranCount',
+          'tanggapanPublik', 'catatanInternal', 'linimasa', 'escalatedToYayasan',
+          'escalationReason', 'forwardedDeptId', 'forwardedDeptName', 'followupTokenHash',
+          'followupExpiresAtMs', 'rating', 'ratingComment', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ticketCode', 'pinHash', 'pelaporNama', 'pelaporPeran', 'unitId', 'kelas',
+          'pelaporWa', 'persetujuanPrivasi', 'kategori', 'judul', 'kronologi',
+          'tanggalKejadian', 'status', 'prioritas', 'slaDeadlineMs', 'lampiranCount',
+          'tanggapanPublik', 'catatanInternal', 'linimasa', 'escalatedToYayasan',
+          'escalationReason', 'forwardedDeptId', 'forwardedDeptName', 'followupTokenHash',
+          'followupExpiresAtMs', 'rating', 'ratingComment', 'createdAt', 'updatedAt'
+        ])
+        && data.ticketCode is string && data.ticketCode.size() >= 10 && data.ticketCode.size() <= 32 && data.ticketCode.matches('^LT-[A-Z0-9]+-[0-9]{4}-[0-9]{4}$')
+        && data.pinHash is string && data.pinHash.size() >= 16 && data.pinHash.size() <= 200
+        && data.pelaporNama is string && data.pelaporNama.size() >= 2 && data.pelaporNama.size() <= 120
+        && data.pelaporPeran in ['Wali Murid', 'Guru']
+        && data.unitId is string && data.unitId.size() >= 1 && data.unitId.size() <= 20 && data.unitId.matches('^[A-Z0-9_\\-]+$')
+        && data.kelas is string && data.kelas.size() >= 1 && data.kelas.size() <= 40
+        && data.pelaporWa is string && data.pelaporWa.size() >= 8 && data.pelaporWa.size() <= 25 && data.pelaporWa.matches('^[0-9+\\-\\s]+$')
+        && data.persetujuanPrivasi == true
+        && data.kategori is string && data.kategori.size() >= 2 && data.kategori.size() <= 100
+        && data.judul is string && data.judul.size() >= 4 && data.judul.size() <= 160
+        && data.kronologi is string && data.kronologi.size() >= 10 && data.kronologi.size() <= 4000
+        && data.tanggalKejadian is string && data.tanggalKejadian.size() >= 10 && data.tanggalKejadian.size() <= 20 && data.tanggalKejadian.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.status in ['Baru', 'Diverifikasi', 'Diteruskan', 'Diproses', 'Perlu info', 'Selesai', 'Ditolak/Duplikat']
+        && data.prioritas in ['Darurat', 'Tinggi', 'Normal']
+        && data.slaDeadlineMs is number && data.slaDeadlineMs > 0
+        && data.lampiranCount is number && data.lampiranCount >= 0 && data.lampiranCount <= 10
+        && data.tanggapanPublik is list && data.tanggapanPublik.size() <= 50
+        && (data.tanggapanPublik.size() == 0 || data.tanggapanPublik[0] is map)
+        && data.catatanInternal is list && data.catatanInternal.size() <= 50
+        && (data.catatanInternal.size() == 0 || data.catatanInternal[0] is map)
+        && data.linimasa is list && data.linimasa.size() <= 60
+        && (data.linimasa.size() == 0 || data.linimasa[0] is map)
+        && data.escalatedToYayasan is bool
+        && data.escalationReason is string && data.escalationReason.size() <= 500
+        && data.forwardedDeptId is string && data.forwardedDeptId.size() <= 64
+        && data.forwardedDeptName is string && data.forwardedDeptName.size() <= 100
+        && data.followupTokenHash is string && data.followupTokenHash.size() <= 200
+        && data.followupExpiresAtMs is number && data.followupExpiresAtMs >= 0
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.ratingComment is string && data.ratingComment.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLampiran(data, reportId) {
+      return data.keys().hasAll(['reportId', 'unitId', 'sumber', 'namaFile', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'])
+        && data.keys().hasOnly(['reportId', 'unitId', 'sumber', 'namaFile', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'])
+        && data.reportId == reportId
+        && data.unitId is string && data.unitId.size() >= 1 && data.unitId.size() <= 20 && data.unitId.matches('^[A-Z0-9_\\-]+$')
+        && data.sumber in ['pelapor', 'tindak_lanjut']
+        && data.namaFile is string && data.namaFile.size() >= 1 && data.namaFile.size() <= 120
+        && data.mimeType in ['image/jpeg', 'image/webp', 'image/png']
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 307200
+        && data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 450000
+        && data.dataUrl.matches('^data:image/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$')
+        && data.createdAt == request.time;
+    }
+
+    function isValidSubmission(data, reportId) {
+      return data.keys().hasAll(['reportId', 'jenis', 'oleh', 'pesan', 'rating', 'lampiranCount', 'processed', 'createdAt'])
+        && data.keys().hasOnly(['reportId', 'jenis', 'oleh', 'pesan', 'rating', 'lampiranCount', 'processed', 'createdAt'])
+        && data.reportId == reportId
+        && data.jenis in ['balasan_pelapor', 'penilaian_pelapor', 'tindak_lanjut_bagian']
+        && data.oleh is string && data.oleh.size() >= 2 && data.oleh.size() <= 100
+        && data.pesan is string && data.pesan.size() <= 2000
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.lampiranCount is number && data.lampiranCount >= 0 && data.lampiranCount <= 3
+        && data.processed is bool
+        && data.createdAt == request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['aksi', 'entitas', 'entitasId', 'unitId', 'aktorEmail', 'aktorNama', 'detail', 'createdAt'])
+        && data.keys().hasOnly(['aksi', 'entitas', 'entitasId', 'unitId', 'aktorEmail', 'aktorNama', 'detail', 'createdAt'])
+        && data.aksi is string && data.aksi.size() >= 2 && data.aksi.size() <= 100
+        && data.entitas is string && data.entitas.size() >= 2 && data.entitas.size() <= 60
+        && data.entitasId is string && data.entitasId.size() >= 1 && data.entitasId.size() <= 100
+        && data.unitId is string && data.unitId.size() <= 20
+        && data.aktorEmail is string && data.aktorEmail.size() >= 3 && data.aktorEmail.size() <= 150
+        && data.aktorNama is string && data.aktorNama.size() >= 2 && data.aktorNama.size() <= 120
+        && data.detail is string && data.detail.size() >= 2 && data.detail.size() <= 1000
+        && data.createdAt == request.time;
+    }
+
+    // Units (Publik dapat membaca unit aktif untuk formulir /lapor; Admin Yayasan mengelola)
+    match /units/{unitId} {
+      allow get: if isValidId(unitId);
+      allow list: if resource.data.aktif == true || isActiveAdmin();
+      allow create, update: if isValidId(unitId) && isAdminYayasan() && isValidUnit(incoming());
+      allow delete: if isValidId(unitId) && isAdminYayasan();
+    }
+
+    // Categories (Publik dapat membaca kategori aktif untuk formulir /lapor; Admin Yayasan mengelola)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if resource.data.aktif == true || isActiveAdmin();
+      allow create, update: if isValidId(categoryId) && isAdminYayasan() && isValidCategory(incoming());
+      allow delete: if isValidId(categoryId) && isAdminYayasan();
+    }
+
+    // Departments (Hanya admin yang boleh membaca noWa bagian tujuan; Admin Yayasan mengelola)
+    match /departments/{deptId} {
+      allow get: if isValidId(deptId) && isActiveAdmin() && canAccessUnit(existing().unitId);
+      allow list: if isActiveAdmin() && (isAdminYayasan() || resource.data.unitId == adminDoc().unitId);
+      allow create, update: if isValidId(deptId) && isAdminYayasan() && isValidDepartment(incoming());
+      allow delete: if isValidId(deptId) && isAdminYayasan();
+    }
+
+    // Admins (PII email: admin boleh membaca profil sendiri; Admin Yayasan mengelola semua)
+    match /admins/{adminId} {
+      allow get: if isValidEmailId(adminId) && isSignedIn() && (callerEmail() == adminId || isAdminYayasan());
+      allow list: if isAdminYayasan();
+      allow create: if isValidEmailId(adminId) && isAdminYayasan() && isValidAdmin(incoming()) && incoming().email.lower() == adminId;
+      allow update: if isValidEmailId(adminId) && isAdminYayasan() && isValidAdmin(incoming()) && incoming().email == existing().email;
+      allow delete: if isValidEmailId(adminId) && isAdminYayasan() && adminId != 'musaabdullah782@gmail.com';
+    }
+
+    // Reports (Hanya dapat dibaca oleh Admin; Admin Unit dibatasi unitId-nya)
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isActiveAdmin() && canAccessUnit(existing().unitId);
+      allow list: if isActiveAdmin() && (isAdminYayasan() || resource.data.unitId == adminDoc().unitId);
+
+      // Pelapor publik membuat laporan baru dengan status awal 'Baru', atau Admin Yayasan seeding awal
+      allow create: if isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().createdAt == request.time
+        && (
+          isAdminYayasan()
+          || (
+            incoming().status == 'Baru'
+            && incoming().rating == 0
+            && incoming().escalatedToYayasan == false
+            && incoming().tanggapanPublik.size() == 0
+            && incoming().catatanInternal.size() == 0
+            && incoming().forwardedDeptId == ''
+            && incoming().followupTokenHash == ''
+          )
+        );
+
+      // Hanya admin yang berwenang atas unit laporan tersebut yang dapat mengubah laporan
+      allow update: if isValidId(reportId)
+        && isValidReport(incoming())
+        && isActiveAdmin()
+        && canAccessUnit(existing().unitId)
+        && incoming().ticketCode == existing().ticketCode
+        && incoming().pinHash == existing().pinHash
+        && incoming().unitId == existing().unitId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'kategori', 'prioritas', 'status', 'slaDeadlineMs',
+          'tanggapanPublik', 'catatanInternal', 'linimasa',
+          'escalatedToYayasan', 'escalationReason',
+          'forwardedDeptId', 'forwardedDeptName',
+          'followupTokenHash', 'followupExpiresAtMs',
+          'lampiranCount', 'rating', 'ratingComment', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(reportId) && isAdminYayasan();
+
+      // Lampiran foto terkompresi <= 300 KB (hanya dibaca admin unit terkait / yayasan)
+      match /lampiran/{lampiranId} {
+        allow get: if isValidId(reportId) && isValidId(lampiranId)
+          && isActiveAdmin()
+          && canAccessUnit(get(/databases/$(database)/documents/reports/$(reportId)).data.unitId);
+        allow list: if isValidId(reportId)
+          && isActiveAdmin()
+          && canAccessUnit(get(/databases/$(database)/documents/reports/$(reportId)).data.unitId);
+        allow create: if isValidId(reportId) && isValidId(lampiranId)
+          && isValidLampiran(incoming(), reportId)
+          && exists(/databases/$(database)/documents/reports/$(reportId))
+          && incoming().unitId == get(/databases/$(database)/documents/reports/$(reportId)).data.unitId;
+        allow delete: if isValidId(reportId) && isValidId(lampiranId) && isAdminYayasan();
+      }
+
+      // Kiriman pelapor (balasan info / penilaian) dan tindak lanjut bagian tujuan
+      match /submissions/{submissionId} {
+        allow get: if isValidId(reportId) && isValidId(submissionId)
+          && isActiveAdmin()
+          && canAccessUnit(get(/databases/$(database)/documents/reports/$(reportId)).data.unitId);
+        allow list: if isValidId(reportId)
+          && isActiveAdmin()
+          && canAccessUnit(get(/databases/$(database)/documents/reports/$(reportId)).data.unitId);
+        allow create: if isValidId(reportId) && isValidId(submissionId)
+          && isValidSubmission(incoming(), reportId)
+          && incoming().processed == false
+          && exists(/databases/$(database)/documents/reports/$(reportId));
+        allow update: if isValidId(reportId) && isValidId(submissionId)
+          && isValidSubmission(incoming(), reportId)
+          && isActiveAdmin()
+          && canAccessUnit(get(/databases/$(database)/documents/reports/$(reportId)).data.unitId)
+          && incoming().reportId == existing().reportId
+          && incoming().jenis == existing().jenis
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['processed']);
+        allow delete: if isValidId(reportId) && isValidId(submissionId) && isAdminYayasan();
+      }
+    }
+
+    // Audit Logs (Hanya admin dapat membaca dan mencatat audit log; admin unit dibatasi unitId-nya)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isActiveAdmin() && (isAdminYayasan() || existing().unitId == adminDoc().unitId);
+      allow list: if isActiveAdmin() && (isAdminYayasan() || resource.data.unitId == adminDoc().unitId);
+      allow create: if isValidId(logId)
+        && isActiveAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().aktorEmail.lower() == callerEmail()
+        && (isAdminYayasan() || incoming().unitId == adminDoc().unitId);
+    }
+  }
+}

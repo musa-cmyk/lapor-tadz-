@@ -1,0 +1,6 @@
+{
+  "name": "Lapor tadz! — Yayasan Al Madinah",
+  "description": "Aplikasi pelaporan, aspirasi, dan tindak lanjut terpadu Yayasan Al Madinah untuk unit KB, TK, SD, SMP, dan MA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
