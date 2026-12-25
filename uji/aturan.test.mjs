@@ -161,6 +161,12 @@ test('balasan hanya dari pemegang kunci dan hanya saat status Perlu info', async
   await tolak(kirim('balas_1', { kunci: sidik('salah') }));
   await tolak(kirim('balas_1', { processed: true }));
   await boleh(kirim('balas_1'));
+  await tolak(kirim('balas_2', { createdAt: Timestamp.fromMillis(Date.now() - HARI) }));
+  const proses = (db) => updateDoc(doc(db, 'reports/rep_1/submissions/balas_1'), { processed: true });
+  await tolak(proses(umum()));
+  await tolak(proses(akun('smp@contoh.id')));
+  await boleh(proses(akun('sd@contoh.id')));
+  await tolak(updateDoc(doc(akun('sd@contoh.id'), 'reports/rep_1/submissions/balas_1'), { pesan: 'Diubah' }));
 });
 test('penilaian hanya sekali dan hanya setelah Selesai', async () => {
   const nilai = (id = 'penilaian', u = {}) => setDoc(doc(umum(), 'reports/rep_1/submissions', id), kiriman({ jenis: 'penilaian_pelapor', rating: 5, pesan: '', ...u }));

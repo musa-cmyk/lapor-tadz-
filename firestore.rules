@@ -171,7 +171,7 @@ service cloud.firestore {
         && data.rating is number && data.rating >= 0 && data.rating <= 5
         && data.lampiranCount is number && data.lampiranCount >= 0 && data.lampiranCount <= 3
         && data.processed is bool
-        && data.createdAt == request.time;
+        && data.createdAt is timestamp;
     }
 
     // Salinan yang boleh dilihat pelapor. Isinya wajib sama dengan laporan induknya,
@@ -345,6 +345,7 @@ service cloud.firestore {
         allow create: if isValidId(reportId) && isValidId(submissionId)
           && isValidSubmission(incoming(), reportId)
           && incoming().processed == false
+          && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/reports/$(reportId))
           && bolehKirim(incoming(), submissionId, get(/databases/$(database)/documents/reports/$(reportId)).data);
         allow update: if isValidId(reportId) && isValidId(submissionId)
