@@ -105,7 +105,7 @@ await hp.locator('textarea').fill('Nomor dua dari pintu masuk.'); await hp.getBy
 
 await adm.getByLabel('Tutup detail').click(); await segarkan(adm);
 await adm.getByText('Keran wudu di dekat kelas 3 bocor').click(); await adm.getByText('Nomor dua dari pintu masuk.').first().waitFor();
-assert.equal(await dialog.locator('select').first().inputValue(), 'Diproses'); ok('balasan pelapor masuk ke laporan');
+await adm.waitForFunction(() => document.querySelector('[role=dialog] select').value === 'Diproses'); ok('balasan pelapor masuk ke laporan');
 
 await adm.getByText('Eskalasi ke Yayasan').click(); await adm.getByPlaceholder('Membutuhkan persetujuan').fill('ALASAN-INTERNAL perlu anggaran'); await adm.getByText('Kirim Eskalasi').click(); await adm.getByText('berhasil dieskalasi').waitFor();
 await adm.getByText('Teruskan ke Bagian Tujuan').click(); await adm.getByText('Buat Tautan & Teruskan').click();
